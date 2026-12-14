@@ -14,6 +14,7 @@ import {
   tickSurvival, travelToPlanet, upgradeEquipment,
   type GameState, type GraphicsQuality, type Planet, type RecipeId, type ResourceId, type UpgradeId,
 } from '@/game/engine';
+import { PlanetSurface } from '@/game/planet-surface';
 import QualitySettingsPanel from '@/components/quality-settings-panel';
 
 const SEED = 'serra-de-vidro-07';
@@ -46,36 +47,6 @@ const UPGRADE_INFO: Record<UpgradeId, { title: string; detail: string; costs: nu
   tool: { title: 'Ferramenta multiuso', detail: 'Aumenta o valor das descobertas e a eficiência de campo.', costs: [220, 500, 900] },
   ship: { title: 'Nave Ícaro', detail: 'Amplia a autonomia para saltos e exploração espacial.', costs: [260, 600, 1000] },
 };
-
-function Terrain({ color, seed }: { color: string; seed: string }) {
-  const geometry = useMemo(() => {
-    const geo = new THREE.PlaneGeometry(80, 80, 70, 70);
-    const pos = geo.attributes.position;
-    let value = seed.split('').reduce((total, char) => (total * 31 + char.charCodeAt(0)) >>> 0, 7);
-    const random = () => {
-      value = (value * 1664525 + 1013904223) >>> 0;
-      return value / 4294967296;
-    };
-    const craters = Array.from({ length: 7 }, () => ({
-      x: (random() - .5) * 50,
-      y: (random() - .5) * 45,
-      radius: 2.5 + random() * 6,
-    }));
-    const ridgeFrequency = .17 + random() * .07;
-    const slopeFrequency = .09 + random() * .05;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), y = pos.getY(i);
-      const ridge = Math.sin(x * ridgeFrequency) * .34 + Math.cos(y * .2) * .24 + Math.sin((x + y) * slopeFrequency) * .27;
-      const crater = craters.reduce((sum, item) => sum + Math.max(0, 1 - Math.hypot(x - item.x, y - item.y) / item.radius) * .42, 0);
-      pos.setZ(i, ridge - Math.min(.9, crater));
-    }
-    geo.computeVertexNormals();
-    return geo;
-  }, [seed]);
-  return <mesh geometry={geometry} rotation={[-Math.PI / 2, 0, 0]} position={[0, -.12, -17]} receiveShadow>
-    <meshStandardMaterial color={color} roughness={.96} />
-  </mesh>;
-}
 
 function Stars() {
   const ref = useRef<THREE.Points>(null);
@@ -134,109 +105,6 @@ function lookDirection(x: number) {
   return THREE.MathUtils.clamp(x * 0.025, -0.35, 0.35);
 }
 
-function Flora({ position, variant = 0, accent, nodeId, onMine }: {
-  position: [number, number, number];
-  variant?: number;
-  accent: string;
-  nodeId: string;
-  onMine: (nodeId: string) => void;
-}) {
-  const stem = variant % 2 ? '#729c74' : '#b06d73';
-  return <group
-    position={position}
-    scale={variant % 3 === 0 ? 1.2 : .78}
-    onClick={(event) => { event.stopPropagation(); onMine(nodeId); }}
-  >
-    <mesh position={[0, .48, 0]} castShadow><cylinderGeometry args={[.045, .12, .96, 7]} /><meshStandardMaterial color={stem} /></mesh>
-    {[0, 1, 2, 3].map((i) => <mesh key={i} position={[Math.cos(i * 1.57) * .28, .55 + (i % 2) * .12, Math.sin(i * 1.57) * .28]} rotation={[0, i * 1.57, .46]}>
-      <sphereGeometry args={[.23, 8, 6]} /><meshStandardMaterial color={i % 2 ? '#e4b56f' : '#89bb9e'} roughness={.8} />
-    </mesh>)}
-     <mesh position={[0, 1.08, 0]}><sphereGeometry args={[.16, 12, 10]} /><meshStandardMaterial color={accent} emissive={accent} emissiveIntensity={.35} /></mesh>
-  </group>;
-}
-
-function Creature({ position, color, nodeId, onScan }: {
-  position: [number, number, number];
-  color: string;
-  nodeId: string;
-  onScan: (subjectId: string) => void;
-}) {
-  const ref = useRef<THREE.Group>(null);
-  useFrame(({ clock }) => {
-    if (!ref.current) return;
-    ref.current.position.y = .23 + Math.sin(clock.elapsedTime * 2.2 + position[0]) * .08;
-    ref.current.position.x = position[0] + Math.sin(clock.elapsedTime * .28) * .85;
-    ref.current.position.z = position[2] + Math.cos(clock.elapsedTime * .24) * .55;
-  });
-  return <group ref={ref} position={position} onClick={(event) => { event.stopPropagation(); onScan(nodeId); }}>
-    <mesh castShadow><sphereGeometry args={[.34, 14, 10]} /><meshStandardMaterial color={color} roughness={.64} /></mesh>
-    <mesh position={[0, .27, .13]}><sphereGeometry args={[.21, 12, 9]} /><meshStandardMaterial color={color} /></mesh>
-    {[-1, 1].map(s => <mesh key={s} position={[s * .14, .43, .17]}><sphereGeometry args={[.075, 10, 8]} /><meshStandardMaterial color="#28323b" /></mesh>)}
-    {[-1, 1].map(s => <mesh key={s} position={[s * .17, -.25, 0]} rotation={[0, 0, s * .2]}><capsuleGeometry args={[.07, .31, 3, 6]} /><meshStandardMaterial color="#7b627c" /></mesh>)}
-  </group>;
-}
-
-function MineralNode({ position, nodeId, color, onMine }: {
-  position: [number, number, number];
-  nodeId: string;
-  color: string;
-  onMine: (nodeId: string) => void;
-}) {
-  return <group position={position} onClick={(event) => { event.stopPropagation(); onMine(nodeId); }}>
-    <mesh position={[0, .38, 0]} rotation={[.2, .5, .1]} castShadow>
-      <dodecahedronGeometry args={[.46, 0]} />
-      <meshStandardMaterial color={color} metalness={.35} roughness={.43} />
-    </mesh>
-    <mesh position={[.3, .2, .16]} rotation={[.4, 0, .7]}>
-      <octahedronGeometry args={[.22, 0]} />
-      <meshStandardMaterial color="#dcc07a" metalness={.32} roughness={.4} />
-    </mesh>
-  </group>;
-}
-
-function Scout({ player }: { player: MutableRefObject<{ x: number; z: number; jump: number }> }) {
-  const ref = useRef<THREE.Group>(null);
-  useFrame((_, delta) => {
-    if (!ref.current) return;
-    const targetX = player.current.x, targetZ = player.current.z;
-    ref.current.position.x = THREE.MathUtils.damp(ref.current.position.x, targetX, 8, delta);
-    ref.current.position.z = THREE.MathUtils.damp(ref.current.position.z, targetZ, 8, delta);
-    ref.current.position.y = .1 + (player.current.jump ? .52 : 0);
-  });
-  return <group ref={ref} position={[0, .1, 1.3]}>
-    <mesh position={[0, .75, 0]} castShadow><capsuleGeometry args={[.27, .69, 5, 10]} /><meshStandardMaterial color="#e8e4d6" roughness={.72} /></mesh>
-    <mesh position={[0, 1.36, .02]} castShadow><sphereGeometry args={[.27, 16, 12]} /><meshStandardMaterial color="#d8dfd8" metalness={.22} roughness={.38} /></mesh>
-    <mesh position={[0, 1.38, .236]}><sphereGeometry args={[.19, 16, 10]} /><meshStandardMaterial color="#72c0c0" metalness={.3} roughness={.2} /></mesh>
-    <mesh position={[-.33, .78, 0]} rotation={[0, 0, -.27]}><capsuleGeometry args={[.08, .43, 4, 7]} /><meshStandardMaterial color="#d5d4c8" /></mesh>
-    <mesh position={[.33, .78, 0]} rotation={[0, 0, .27]}><capsuleGeometry args={[.08, .43, 4, 7]} /><meshStandardMaterial color="#d5d4c8" /></mesh>
-    <mesh position={[0, .75, -.27]}><boxGeometry args={[.48, .48, .2]} /><meshStandardMaterial color="#dcaa54" /></mesh>
-    <mesh position={[-.15, .18, .02]}><capsuleGeometry args={[.1, .32, 3, 7]} /><meshStandardMaterial color="#596b75" /></mesh>
-    <mesh position={[.15, .18, .02]}><capsuleGeometry args={[.1, .32, 3, 7]} /><meshStandardMaterial color="#596b75" /></mesh>
-  </group>;
-}
-
-function MiningBeam({ player, look, active, color }: {
-  player: MutableRefObject<{ x: number; z: number; jump: number }>;
-  look: MutableRefObject<{ x: number; y: number }>;
-  active: boolean;
-  color: string;
-}) {
-  const ref = useRef<THREE.Mesh>(null);
-  useFrame(() => {
-    if (!ref.current) return;
-    ref.current.visible = active;
-    if (!active) return;
-    const direction = new THREE.Vector3(-Math.sin(look.current.x), .03, -Math.cos(look.current.x)).normalize();
-    const origin = new THREE.Vector3(player.current.x + .38, 1.12 + player.current.jump, player.current.z - .2);
-    ref.current.position.copy(origin.addScaledVector(direction, 2.2));
-    ref.current.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction);
-  });
-  return <mesh ref={ref} visible={false} scale={[1, 4.4, 1]}>
-    <cylinderGeometry args={[.012, .045, 1, 6]} />
-    <meshBasicMaterial color={color} transparent opacity={.8} />
-  </mesh>;
-}
-
 function CameraLook({ player, look, inShip }: {
   player: MutableRefObject<{ x: number; z: number; jump: number }>;
   look: MutableRefObject<{ x: number; y: number }>;
@@ -253,7 +121,7 @@ function CameraLook({ player, look, inShip }: {
   return null;
 }
 
-function Scene({ player, look, planet, starColor, inShip, mining, onMine, onScan, quality }: {
+function Scene({ player, look, planet, starColor, inShip, mining, onMine, onScan, quality, stormIntensity, elapsedSeconds }: {
   player: MutableRefObject<{ x: number; z: number; jump: number }>;
   look: MutableRefObject<{ x: number; y: number }>;
   planet: Planet;
@@ -263,49 +131,42 @@ function Scene({ player, look, planet, starColor, inShip, mining, onMine, onScan
   onMine: (nodeId: string) => void;
   onScan: (subjectId: string) => void;
   quality: GraphicsQuality;
+  stormIntensity: number;
+  elapsedSeconds: number;
 }) {
-  const floraPositions = useMemo(() => {
-    let value = planet.id.split('').reduce((total, char) => (total * 33 + char.charCodeAt(0)) >>> 0, 11);
-    const random = () => {
-      value = (value * 1103515245 + 12345) >>> 0;
-      return value / 4294967296;
-    };
-    return Array.from({ length: 13 }, () => [
-      (random() - .5) * 25,
-      0,
-      -4 - random() * 24,
-    ] as [number, number, number]);
-  }, [planet.id]);
   return <Canvas
     className="scene-root"
     camera={{ position: [0, 4.4, 11], fov: 47 }}
-    shadows={quality !== 'baixa'}
+    shadows={quality === 'baixa' ? false : 'variance'}
     dpr={quality === 'alta' ? [1, 1.65] : quality === 'media' ? [1, 1.25] : 1}
   >
-    <color attach="background" args={[planet.skyColor]} />
-    <fog attach="fog" args={[planet.skyColor, 25, 90]} />
-    <ambientLight intensity={1.05} />
-    <hemisphereLight args={['#b6c6d3', '#6b5557', 1.4]} />
-    <directionalLight position={[-8, 13, 5]} intensity={2.4} color={starColor} castShadow shadow-mapSize={[512, 512]} />
-    <CameraLook player={player} look={look} inShip={inShip} /><Stars />
+    <CameraLook player={player} look={look} inShip={inShip} />
     <PlanetBackdrop color={planet.groundColor} accent={planet.accentColor} />
     {inShip ? <>
+      <color attach="background" args={[planet.skyColor]} />
+      <fog attach="fog" args={[planet.skyColor, 25, 90]} />
+      <ambientLight intensity={1.05} />
+      <hemisphereLight args={['#b6c6d3', '#6b5557', 1.4]} />
+      <directionalLight position={[-8, 13, 5]} intensity={2.4} color={starColor} castShadow={quality !== 'baixa'} shadow-mapSize={[512, 512]} />
+      <Stars />
       <mesh position={[0, 0, -16]}><sphereGeometry args={[1.25, 22, 16]} /><meshStandardMaterial color={planet.accentColor} emissive={planet.accentColor} emissiveIntensity={.7} /></mesh>
       <mesh position={[-15, 4, -42]}><sphereGeometry args={[5, 24, 16]} /><meshStandardMaterial color="#8f8ac4" /></mesh>
       <mesh position={[21, -2, -55]}><sphereGeometry args={[7, 24, 16]} /><meshStandardMaterial color="#89b8ad" /></mesh>
       <Ship player={player} inShip={inShip} />
     </> : <>
-      <Terrain color={planet.groundColor} seed={planet.id} /><Ship player={player} inShip={inShip} />
-      {floraPositions.map((position, index) => <Flora key={`${planet.id}-flora-${index}`} position={position} variant={index} accent={planet.accentColor} nodeId={`${planet.id}-flora-${index + 1}`} onMine={onMine} />)}
-      {[
-        [-8.5, .06, -6.7], [-2.1, .06, -9.3], [3.3, .06, -5.8], [9.5, .06, -12.4],
-        [-9.2, .06, -17], [6.1, .06, -20],
-      ].map((position, index) => <MineralNode key={`${planet.id}-mineral-${index}`} position={position as [number, number, number]} nodeId={`${planet.id}-mineral-${index + 1}`} color={planet.accentColor} onMine={onMine} />)}
-      <Creature position={[5.4, .15, -4.7]} color={planet.accentColor} nodeId={`${planet.id}-fauna-1`} onScan={onScan} />
-      <Creature position={[-6.1, .15, -9.2]} color={planet.accentColor} nodeId={`${planet.id}-fauna-2`} onScan={onScan} />
-      <Scout player={player} />
-      <MiningBeam player={player} look={look} active={mining} color={planet.accentColor} />
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -.13, -17]} receiveShadow><planeGeometry args={[100, 100]} /><meshStandardMaterial color={planet.groundColor} transparent opacity={.01} /></mesh>
+      <PlanetSurface
+        planet={planet}
+        starColor={starColor}
+        quality={quality}
+        stormIntensity={stormIntensity}
+        elapsedSeconds={elapsedSeconds}
+        player={player}
+        look={look}
+        mining={mining}
+        onMine={onMine}
+        onScan={onScan}
+      />
+      <Ship player={player} inShip={inShip} />
     </>}
   </Canvas>;
 }
@@ -519,7 +380,7 @@ export default function GamePage() {
 
   return <main className="game-shell" data-testid="game-root">
        <div className="scene-root" onDoubleClick={openScene}>
-    <Suspense fallback={null}><Scene player={playerRef} look={lookRef} planet={planet} starColor={universe.starColor} inShip={flight} mining={minePulse} onMine={doMine} onScan={doScan} quality={game.options.quality} /></Suspense>
+    <Suspense fallback={null}><Scene player={playerRef} look={lookRef} planet={planet} starColor={universe.starColor} inShip={flight} mining={minePulse} onMine={doMine} onScan={doScan} quality={game.options.quality} stormIntensity={stormIntensity} elapsedSeconds={game.elapsedSeconds} /></Suspense>
     </div>
     <div className="hud-layer">
       <header className="topbar">
