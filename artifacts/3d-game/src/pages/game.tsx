@@ -5,14 +5,16 @@ import {
   Activity, ArrowDownToLine, ArrowUpRight, BookOpen, ChevronDown, ChevronRight,
   CircleHelp, Compass, Crosshair, Database, FlaskConical, Fuel, Heart, Layers3,
   Menu, MousePointer2, Plus, ScanLine, Settings2, Shield, Sparkles, Globe2,
-  Star, Wind, X, Zap,
+  Star, Wind, X, Zap, AlertTriangle, Gauge, Target, Wrench, MapPin,
 } from 'lucide-react';
 import {
   CLIMATE_LABELS, RESOURCE_LABELS, createInitialState, createUniverse,
-  craftItem, getPlanet, jumpToNextSystem, loadGame, mineResource, saveGame,
-  scanDiscovery, tickSurvival, travelToPlanet,
-  type GameState, type Planet, type RecipeId, type ResourceId,
+  claimPointOfInterest, craftItem, firePulse, getPlanet, getWeatherIntensity,
+  jumpToNextSystem, loadGame, mineResource, saveGame, scanDiscovery,
+  tickSurvival, travelToPlanet, upgradeEquipment,
+  type GameState, type GraphicsQuality, type Planet, type RecipeId, type ResourceId, type UpgradeId,
 } from '@/game/engine';
+import QualitySettingsPanel from '@/components/quality-settings-panel';
 
 const SEED = 'serra-de-vidro-07';
 const clamp = (value: number, min = 0, max = 100) => Math.max(min, Math.min(max, Number.isFinite(value) ? value : max));
@@ -22,6 +24,27 @@ const RESOURCE_DESCRIPTIONS: Record<ResourceId, string> = {
   sodio: 'Mineral reativo usado para reforçar o escudo climático.',
   oxigenio: 'Gás recuperado de amostras e depósitos da superfície.',
   combustivel: 'Reserva para manter a nave em operação.',
+  cristal: 'Cristal energético para cargas de pulso e tecnologia avançada.',
+  cobre: 'Metal condutor para reparos e melhorias de equipamento.',
+  amoniaco: 'Composto raro usado em sistemas de suporte e combustível.',
+  gel: 'Material criogênico coletado em mundos gelados.',
+  celula: 'Célula compacta que alimenta ferramentas e dispositivos.',
+};
+const POINTS_OF_INTEREST = [
+  { name: 'Monólito de Orla', type: 'Ruína alienígena', icon: '◇' },
+  { name: 'Caixa de suprimentos', type: 'Suprimentos', icon: '▣' },
+  { name: 'Nave acidentada', type: 'Destroços', icon: '△' },
+];
+const MISSION_STEPS = [
+  { title: 'Reparar a nave', detail: 'Monte combustível para liberar o primeiro salto.' },
+  { title: 'Primeiro salto', detail: 'Visite um novo sistema pelo mapa estelar.' },
+  { title: 'Catalogar formas de vida', detail: 'Escaneie três espécies para concluir o levantamento.' },
+  { title: 'Expedição concluída', detail: 'Continue explorando e descubra novos mundos.' },
+];
+const UPGRADE_INFO: Record<UpgradeId, { title: string; detail: string; costs: number[] }> = {
+  suit: { title: 'Traje de exploração', detail: 'Melhora a proteção climática e a reserva de oxigênio.', costs: [180, 420, 780] },
+  tool: { title: 'Ferramenta multiuso', detail: 'Aumenta o valor das descobertas e a eficiência de campo.', costs: [220, 500, 900] },
+  ship: { title: 'Nave Ícaro', detail: 'Amplia a autonomia para saltos e exploração espacial.', costs: [260, 600, 1000] },
 };
 
 function Terrain({ color, seed }: { color: string; seed: string }) {
@@ -230,7 +253,7 @@ function CameraLook({ player, look, inShip }: {
   return null;
 }
 
-function Scene({ player, look, planet, starColor, inShip, mining, onMine, onScan }: {
+function Scene({ player, look, planet, starColor, inShip, mining, onMine, onScan, quality }: {
   player: MutableRefObject<{ x: number; z: number; jump: number }>;
   look: MutableRefObject<{ x: number; y: number }>;
   planet: Planet;
@@ -239,6 +262,7 @@ function Scene({ player, look, planet, starColor, inShip, mining, onMine, onScan
   mining: boolean;
   onMine: (nodeId: string) => void;
   onScan: (subjectId: string) => void;
+  quality: GraphicsQuality;
 }) {
   const floraPositions = useMemo(() => {
     let value = planet.id.split('').reduce((total, char) => (total * 33 + char.charCodeAt(0)) >>> 0, 11);
@@ -252,7 +276,12 @@ function Scene({ player, look, planet, starColor, inShip, mining, onMine, onScan
       -4 - random() * 24,
     ] as [number, number, number]);
   }, [planet.id]);
-  return <Canvas className="scene-root" camera={{ position: [0, 4.4, 11], fov: 47 }} shadows dpr={[1, 1.5]}>
+  return <Canvas
+    className="scene-root"
+    camera={{ position: [0, 4.4, 11], fov: 47 }}
+    shadows={quality !== 'baixa'}
+    dpr={quality === 'alta' ? [1, 1.65] : quality === 'media' ? [1, 1.25] : 1}
+  >
     <color attach="background" args={[planet.skyColor]} />
     <fog attach="fog" args={[planet.skyColor, 25, 90]} />
     <ambientLight intensity={1.05} />
@@ -301,7 +330,8 @@ export default function GamePage() {
   const playerRef = useRef(player);
   playerRef.current = player;
   const lookRef = useRef({ x: 0, y: 0 });
-  const [modal, setModal] = useState<'inventory' | 'discoveries' | 'help' | 'crafting' | 'system' | null>(null);
+  const [modal, setModal] = useState<'inventory' | 'discoveries' | 'help' | 'crafting' | 'system' | 'upgrades' | 'sites' | 'mission' | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState('');
   const [scanPulse, setScanPulse] = useState(false);
   const [minePulse, setMinePulse] = useState(false);
@@ -313,6 +343,8 @@ export default function GamePage() {
   const planetId = game.planetId;
   const planet = getPlanet(universe, planetId);
   const climate = CLIMATE_LABELS[planet.climate];
+  const stormIntensity = getWeatherIntensity(game.elapsedSeconds, game.seed, planet.climate);
+  const stormAlert = stormIntensity >= .52;
   const flight = game.mode === 'ship';
   const discoveries = game.discoveries;
   const worldDiscoveries = discoveries.filter((_, index) => game.discoverySubjects[index]?.startsWith(`${planet.id}-`));
@@ -322,6 +354,7 @@ export default function GamePage() {
   const specimenKind = localScans % 2 === 0 ? 'flora' : 'fauna';
   const specimenList = specimenKind === 'flora' ? planet.flora : planet.fauna;
   const specimenName = specimenList[Math.floor(localScans / 2) % specimenList.length];
+  const currentMission = MISSION_STEPS[Math.min(game.missionStep, MISSION_STEPS.length - 1)];
 
   const updateFromEngine = useCallback((result: unknown) => {
     if (result && typeof result === 'object') {
@@ -351,6 +384,17 @@ export default function GamePage() {
     const subject = targetId ?? `${current.planetId}-${kind}-${Math.floor(localScans / 2) + 1}`;
     updateFromEngine(scanDiscovery(current, subject));
   }, [updateFromEngine]);
+  const doFire = useCallback(() => {
+    setMinePulse(true);
+    window.setTimeout(() => setMinePulse(false), 180);
+    updateFromEngine(firePulse(gameRef.current));
+  }, [updateFromEngine]);
+  const collectPoint = useCallback((index: number) => {
+    updateFromEngine(claimPointOfInterest(gameRef.current, `${gameRef.current.planetId}-poi-${index + 1}`));
+  }, [updateFromEngine]);
+  const buyUpgrade = useCallback((upgrade: UpgradeId) => {
+    updateFromEngine(upgradeEquipment(gameRef.current, upgrade));
+  }, [updateFromEngine]);
   const toggleFlight = useCallback(() => {
     const current = gameRef.current;
     if (current.mode === 'on-foot' && current.shipFuel <= 0) {
@@ -365,7 +409,7 @@ export default function GamePage() {
     }
     setGame({ ...current, mode: 'ship', notice: 'Nave em voo. Selecione um planeta para viajar.' });
   }, []);
-  const toggleModal = useCallback((next: 'inventory' | 'discoveries' | 'help' | 'crafting' | 'system' | null) => {
+  const toggleModal = useCallback((next: 'inventory' | 'discoveries' | 'help' | 'crafting' | 'system' | 'upgrades' | 'sites' | 'mission' | null) => {
     setModal(current => current === next ? null : next);
     if (next === 'inventory') setTab('bolsa');
   }, []);
@@ -397,6 +441,13 @@ export default function GamePage() {
     const held = new Set<string>();
     const onDown = (event: KeyboardEvent) => {
       const key = event.key.toLowerCase();
+      if (modal || settingsOpen) {
+        if (key === 'escape') {
+          setModal(null);
+          setSettingsOpen(false);
+        }
+        return;
+      }
       if ([' ', 'tab', 'arrowup', 'arrowdown'].includes(key)) event.preventDefault();
       const movementKey = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key);
       if (held.has(key) && !movementKey) return;
@@ -405,6 +456,10 @@ export default function GamePage() {
       if (key === 'f') toggleFlight();
       if (key === 'e') doScan();
       if (key === 'h' || key === '?') toggleModal('help');
+      if (key === 'q') doFire();
+      if (key === 'u') toggleModal('upgrades');
+      if (key === 'r') toggleModal('sites');
+      if (key === 'o') setSettingsOpen(true);
       if (key === 'escape') setModal(null);
        if (key === ' ') {
          const canBoost = gameRef.current.mode === 'ship' || gameRef.current.jetpack > 0;
@@ -416,7 +471,9 @@ export default function GamePage() {
              : { ...current, notice: 'Jetpack sem carga. Aguarde a recarga.' });
        }
        if (key === 'c' || key === 'control') setPlayer(value => ({ ...value, jump: -1 }));
-       const movement = key === 'shift' ? .14 : .08;
+        const sprinting = key === 'shift' && gameRef.current.stamina > 0;
+        const movement = sprinting ? .14 : .08;
+        if (sprinting) setGame(current => ({ ...current, stamina: Math.max(0, current.stamina - .7) }));
        if (key === 'w' || key === 'arrowup' || key === 'shift') movePlayer(0, -movement);
        if (key === 's' || key === 'arrowdown') movePlayer(0, movement);
        if (key === 'a' || key === 'arrowleft') movePlayer(-movement, 0);
@@ -429,15 +486,16 @@ export default function GamePage() {
     };
     const onMouse = (event: MouseEvent) => {
       if (!document.pointerLockElement) return;
-      lookRef.current.x -= event.movementX * .002;
-      lookRef.current.y = THREE.MathUtils.clamp(lookRef.current.y - event.movementY * .0017, -.45, .35);
+      const sensitivity = gameRef.current.options.sensitivity;
+      lookRef.current.x -= event.movementX * .002 * sensitivity;
+      lookRef.current.y = THREE.MathUtils.clamp(lookRef.current.y - event.movementY * .0017 * sensitivity, -.45, .35);
       setHeading(value => (value + event.movementX * .08 + 360) % 360);
     };
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
     window.addEventListener('mousemove', onMouse);
     return () => { window.removeEventListener('keydown', onDown); window.removeEventListener('keyup', onUp); window.removeEventListener('mousemove', onMouse); };
-  }, [doScan, toggleFlight, toggleModal]);
+  }, [doFire, doScan, modal, settingsOpen, toggleFlight, toggleModal]);
 
   const movePlayer = (dx: number, dz: number) => {
     const yaw = lookRef.current.x;
@@ -461,7 +519,7 @@ export default function GamePage() {
 
   return <main className="game-shell" data-testid="game-root">
        <div className="scene-root" onDoubleClick={openScene}>
-       <Suspense fallback={null}><Scene player={playerRef} look={lookRef} planet={planet} starColor={universe.starColor} inShip={flight} mining={minePulse} onMine={doMine} onScan={doScan} /></Suspense>
+    <Suspense fallback={null}><Scene player={playerRef} look={lookRef} planet={planet} starColor={universe.starColor} inShip={flight} mining={minePulse} onMine={doMine} onScan={doScan} quality={game.options.quality} /></Suspense>
     </div>
     <div className="hud-layer">
       <header className="topbar">
@@ -477,7 +535,9 @@ export default function GamePage() {
            <button className="system-map-button" onClick={() => toggleModal('system')} data-testid="system-map-open"><Globe2 size={12} /> MAPA</button>
         </div>
         <div className="top-actions">
-          <button className="icon-button" aria-label="Ajuda e controles" title="Ajuda e controles" onClick={() => toggleModal('help')} data-testid="controls-help-button"><CircleHelp size={18} /></button>
+          <button className="icon-button utility-button" aria-label="Ajuda e controles" title="Ajuda e controles" onClick={() => toggleModal('help')} data-testid="controls-help-button"><CircleHelp size={18} /></button>
+          <button className="icon-button utility-button" aria-label="Aprimoramentos" title="Aprimoramentos (U)" onClick={() => toggleModal('upgrades')} data-testid="upgrades-open"><Wrench size={16} /></button>
+          <button className="icon-button utility-button" aria-label="Configurações gráficas" title="Configurações (O)" onClick={() => setSettingsOpen(true)} data-testid="settings-open"><Settings2 size={16} /></button>
           <button className="icon-button menu-button" aria-label="Abrir menu" onClick={() => setMobileMenu(value => !value)} data-testid="menu-toggle"><Menu size={18} /></button>
           <div className="explorer-badge"><div className="initials">L</div><span className="mobile-hide">LIA · EXPLORADORA</span><ChevronDown size={13} /></div>
         </div>
@@ -488,16 +548,32 @@ export default function GamePage() {
         <h1>{planet.name}</h1>
         <div className="planet-meta"><span>{climate} · {planet.temperature}°C</span><span className="meta-divider" /><span>{planet.biome}</span></div>
       </div>
+      <button className="mission-panel glass" onClick={() => toggleModal('mission')} data-testid="mission-panel">
+        <span className="mission-icon"><Target size={15} /></span>
+        <span className="mission-copy">
+          <span className="eyebrow">MISSÃO PRINCIPAL · {Math.min(game.missionStep + 1, 4)}/4</span>
+          <strong>{currentMission.title}</strong>
+          <small>{currentMission.detail}</small>
+        </span>
+        <ChevronRight size={14} />
+      </button>
+      {stormAlert && <div className="weather-alert glass" role="status" data-testid="storm-warning">
+        <AlertTriangle size={14} />
+        <span><strong>TEMPESTADE {climate.toUpperCase()}</strong><small>Perigo ambiental aumentado · {Math.round(stormIntensity * 100)}%</small></span>
+      </div>}
 
       <div className="left-stack glass status-card">
         <div className="status-card-head"><div><span className="eyebrow">CONDIÇÃO DO TRAJE</span><strong>{game.health <= 0 ? 'Crítico' : 'Operacional'}</strong></div><span className="status-icon"><Activity size={15} /></span></div>
         <Metric label="VIDA" value={game.health} icon={Heart} color="#e88d7e" sub="Integridade do traje" />
         <Metric label="OXIGÊNIO" value={game.oxygen} icon={Wind} color="#76c7cd" sub="Suporte de vida" />
         <Metric label="JETPACK" value={game.jetpack} icon={Zap} color="#81c9d1" sub="Impulso vertical" />
+        <Metric label="ENERGIA" value={game.stamina} icon={Gauge} color="#9cdda7" sub="Corrida e esforço" />
         <Metric label="PROTEÇÃO" value={game.hazardProtection} icon={Shield} color="#e7bd67" sub={`${climate} · proteção ativa`} />
         <div className="metric-divider" />
+        <Metric label="ALERTA SENTINELA" value={game.sentinelHeat} icon={AlertTriangle} color="#ee8975" sub={game.sentinelHeat >= 68 ? 'Ameaça ativa · use Q para disparar' : 'Mineração excessiva pode alertar drones'} />
         <Metric label="COMBUSTÍVEL" value={game.shipFuel} icon={Fuel} color="#a6c58f" sub="Nave · Ícaro" />
         <div className="suit-foot"><span className="pulse-dot" /> CICLO DE SOBREVIVÊNCIA ATIVO</div>
+        <div className="suit-foot units-foot"><span className="units-glyph">¤</span> {game.units.toLocaleString('pt-BR')} UNIDADES</div>
       </div>
 
       <div className="right-stack">
@@ -520,6 +596,9 @@ export default function GamePage() {
       {mobileMenu && <div className="mobile-menu glass panel-enter">
         <button onClick={() => { toggleModal('inventory'); setMobileMenu(false); }}><Layers3 size={16} /> Inventário</button>
         <button onClick={() => { toggleModal('discoveries'); setMobileMenu(false); }}><BookOpen size={16} /> Descobertas</button>
+        <button onClick={() => { toggleModal('sites'); setMobileMenu(false); }}><MapPin size={16} /> Pontos de interesse</button>
+        <button onClick={() => { toggleModal('upgrades'); setMobileMenu(false); }}><Wrench size={16} /> Aprimoramentos</button>
+        <button onClick={() => { setSettingsOpen(true); setMobileMenu(false); }}><Settings2 size={16} /> Configurações</button>
         <button onClick={() => { toggleModal('system'); setMobileMenu(false); }}><Globe2 size={16} /> Mapa estelar</button>
         <button onClick={() => { toggleModal('help'); setMobileMenu(false); }}><CircleHelp size={16} /> Controles</button>
       </div>}
@@ -544,6 +623,8 @@ export default function GamePage() {
         <div className="interaction-hints">
           <button className="hint-chip" onClick={() => doMine()} data-testid="mine-action"><Key><MousePointer2 size={12} /></Key><span>MINERAR</span></button>
           <button className="hint-chip" onClick={() => doScan()} data-testid="scan-action"><Key>E</Key><span>ESCANEAR</span></button>
+          <button className="hint-chip pulse-action" onClick={doFire} data-testid="fire-pulse"><Key>Q</Key><span>PULSO</span></button>
+          <button className="hint-chip" onClick={() => toggleModal('sites')} data-testid="poi-open"><Key>R</Key><span>LOCAIS</span></button>
           <button className="hint-chip" onClick={toggleFlight} data-testid="board-action"><Key>F</Key><span>{flight ? 'DESEMBARCAR' : 'EMBARCAR'}</span></button>
         </div>
 
@@ -580,6 +661,9 @@ export default function GamePage() {
                 ['oxigenio', 'Recarga de oxigênio', 'Reabastece o suporte de vida.', '3 carbono · 1 ferrita', 'SOBREVIVÊNCIA'],
                 ['protecao', 'Escudo climático', 'Recupera proteção contra o ambiente.', '3 sódio · 2 ferrita', 'PROTEÇÃO'],
                 ['combustivel', 'Combustível de nave', 'Permite decolar e viajar entre mundos.', '4 carbono · 2 ferrita', 'NAVE'],
+                ['municao', 'Cargas de pulso', 'Recarrega a ferramenta de defesa.', '2 ferrita · 1 cristal → 3 cargas', 'DEFESA'],
+                ['bateria', 'Bateria do jetpack', 'Recarrega o impulso vertical.', '1 célula · 2 ferrita', 'MOBILIDADE'],
+                ['kit', 'Kit de reparo', 'Recupera a integridade do traje.', '2 cobre · 2 carbono', 'TRAJE'],
               ].map(([id, name, desc, cost, tag]) => <div className="recipe-row" key={id}>
                 <span className="recipe-icon"><Settings2 size={18} /></span><span className="recipe-copy"><span className="eyebrow">{tag}</span><strong>{name}</strong><small>{desc}</small></span><span className="recipe-cost">{cost}</span><button className="craft-button" onClick={() => doCraft(id as RecipeId)} data-testid={`craft-${id}`}>MONTAR <ChevronRight size={13} /></button>
               </div>)}
@@ -621,18 +705,78 @@ export default function GamePage() {
               <button className="gold-button" onClick={() => { updateFromEngine(jumpToNextSystem(gameRef.current)); setModal(null); }} data-testid="new-system-jump"><Globe2 size={14} /> SALTO PARA NOVO SISTEMA · 20%</button>
             </div>
           </>}
+          {modal === 'mission' && <>
+            <div className="modal-kicker"><span className="eyebrow">REGISTRO DE EXPEDIÇÃO</span><span className="tiny-status">ETAPA {Math.min(game.missionStep + 1, 4)} DE 4</span></div>
+            <h2>Uma trilha <i>entre estrelas.</i></h2>
+            <p className="help-intro">Siga os primeiros passos para preparar a nave e registrar formas de vida. Seu progresso fica salvo nesta expedição.</p>
+            <div className="mission-list">
+              {MISSION_STEPS.map((step, index) => {
+                const complete = index < game.missionStep;
+                const active = index === game.missionStep;
+                return <div className={`mission-row ${complete ? 'is-complete' : ''} ${active ? 'is-active' : ''}`} key={step.title}>
+                  <span className="mission-step-mark">{complete ? '✓' : String(index + 1).padStart(2, '0')}</span>
+                  <span className="mission-row-copy"><strong>{step.title}</strong><small>{step.detail}</small></span>
+                  <span className="mission-row-state">{complete ? 'CONCLUÍDA' : active ? 'ATUAL' : 'PENDENTE'}</span>
+                </div>;
+              })}
+            </div>
+          </>}
+          {modal === 'upgrades' && <>
+            <div className="modal-kicker"><span className="eyebrow">OFICINA DE BORDO</span><span className="tiny-status">{game.units.toLocaleString('pt-BR')} UNIDADES</span></div>
+            <h2>Melhore seu <i>equipamento.</i></h2>
+            <p className="help-intro">Use unidades obtidas ao catalogar descobertas e explorar locais.</p>
+            <div className="upgrade-list">
+              {(Object.keys(UPGRADE_INFO) as UpgradeId[]).map((upgrade) => {
+                const info = UPGRADE_INFO[upgrade];
+                const level = game.upgrades[upgrade];
+                const cost = info.costs[level];
+                return <div className="upgrade-row" key={upgrade}>
+                  <span className={`upgrade-glyph upgrade-${upgrade}`}><Wrench size={17} /></span>
+                  <span className="upgrade-copy"><strong>{info.title}</strong><small>{info.detail}</small><span className="upgrade-level">NÍVEL {level}/3</span></span>
+                  <button className="craft-button" onClick={() => buyUpgrade(upgrade)} disabled={level >= 3 || game.units < (cost ?? 0)} data-testid={`upgrade-${upgrade}`}>
+                    {level >= 3 ? 'MÁXIMO' : `${cost} UN.`}
+                  </button>
+                </div>;
+              })}
+            </div>
+          </>}
+          {modal === 'sites' && <>
+            <div className="modal-kicker"><span className="eyebrow">SINAIS NA SUPERFÍCIE · {planet.name}</span><span className="tiny-status">{game.poiClaims.filter(id => id.startsWith(`${planet.id}-`)).length}/{POINTS_OF_INTEREST.length} EXPLORADOS</span></div>
+            <h2>Locais de <i>interesse.</i></h2>
+            <p className="help-intro">Investigue sinais antigos, suprimentos e destroços. Cada local pode ser saqueado uma vez.</p>
+            <div className="poi-list">
+              {POINTS_OF_INTEREST.map((point, index) => {
+                const poiId = `${planet.id}-poi-${index + 1}`;
+                const claimed = game.poiClaims.includes(poiId);
+                return <div className={`poi-row ${claimed ? 'is-claimed' : ''}`} key={poiId}>
+                  <span className="poi-symbol">{point.icon}</span>
+                  <span className="poi-copy"><span className="eyebrow">{point.type}</span><strong>{point.name}</strong><small>{claimed ? 'Local catalogado nesta expedição.' : 'Sinal detectado neste planeta.'}</small></span>
+                  <button className="craft-button" onClick={() => collectPoint(index)} disabled={claimed || flight} data-testid={`claim-poi-${index + 1}`}>
+                    {claimed ? 'EXPLORADO' : flight ? 'POUSE' : 'INVESTIGAR'}
+                  </button>
+                </div>;
+              })}
+            </div>
+          </>}
           {modal === 'help' && <>
             <div className="modal-kicker"><span className="eyebrow">GUIA DE CAMPO · PROTOCOLO 01</span><span className="tiny-status">NO SEU RITMO</span></div>
             <h2>Aprenda a <i>pertencer.</i></h2><p className="help-intro">Este lugar não tem mapa. Ainda. Olhe em volta, siga sinais e deixe seu nome no que encontrar.</p>
             <div className="help-grid">
               <div className="help-group"><span className="eyebrow">MOVIMENTAÇÃO</span><div><Key>W</Key><Key>A</Key><Key>S</Key><Key>D</Key><span>Andar ou pilotar</span></div><div><Key>ESPAÇO</Key><span>Jetpack / impulso vertical da nave</span></div><div><Key>C</Key><span>Descer em voo</span></div><div><Key>SHIFT</Key><span>Impulso da nave / sprint</span></div><div><Key>MOUSE</Key><span>Olhar ao redor · clique duplo</span></div></div>
-              <div className="help-group"><span className="eyebrow">CAMPO & DESCOBERTA</span><div><Key>CLIQUE</Key><span>Minerar plantas e cristais visíveis</span></div><div><Key>E</Key><span>Escanear a próxima forma de vida</span></div><div><Key>CLIQUE</Key><span>Catalogar uma criatura visível</span></div><div><Key>F</Key><span>Embarcar / desembarcar</span></div><div><Key>TAB</Key><span>Abrir mochila e montagem</span></div></div>
+              <div className="help-group"><span className="eyebrow">CAMPO & DESCOBERTA</span><div><Key>CLIQUE</Key><span>Minerar plantas e cristais visíveis</span></div><div><Key>E</Key><span>Escanear a próxima forma de vida</span></div><div><Key>Q</Key><span>Disparar pulso defensivo</span></div><div><Key>R</Key><span>Explorar pontos de interesse</span></div><div><Key>U</Key><span>Abrir aprimoramentos</span></div><div><Key>O</Key><span>Qualidade gráfica e sensibilidade</span></div><div><Key>F</Key><span>Embarcar / desembarcar</span></div><div><Key>TAB</Key><span>Abrir mochila e montagem</span></div></div>
             </div>
             <div className="help-tip"><Zap size={16} /><span><strong>Um conselho da expedição anterior</strong> Escaneie formas de vida antes de se aproximar. Algumas respondem à luz; outras, nem tanto.</span></div>
             <button className="gold-button start-button" onClick={() => setModal(null)} data-testid="help-start">ENTENDI · VOLTAR À SUPERFÍCIE <ChevronRight size={14} /></button>
           </>}
         </section>
       </div>}
+      {settingsOpen && <QualitySettingsPanel
+        quality={game.options.quality}
+        sensitivity={game.options.sensitivity}
+        onQualityChange={(quality) => setGame(current => ({ ...current, options: { ...current.options, quality } }))}
+        onSensitivityChange={(sensitivity) => setGame(current => ({ ...current, options: { ...current.options, sensitivity } }))}
+        onClose={() => setSettingsOpen(false)}
+      />}
     </div>
   </main>;
 }

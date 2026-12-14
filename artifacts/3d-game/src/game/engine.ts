@@ -3,9 +3,14 @@ export type ResourceId =
   | 'ferrita'
   | 'sodio'
   | 'oxigenio'
-  | 'combustivel';
+  | 'combustivel'
+  | 'cristal'
+  | 'cobre'
+  | 'amoniaco'
+  | 'gel'
+  | 'celula';
 
-export type RecipeId = 'oxigenio' | 'protecao' | 'combustivel';
+export type RecipeId = 'oxigenio' | 'protecao' | 'combustivel' | 'municao' | 'bateria' | 'kit';
 export type Climate =
   | 'ameno'
   | 'gelado'
@@ -27,6 +32,8 @@ export type Planet = {
   fauna: string[];
   resources: ResourceId[];
   orbitRadius: number;
+  waterLevel: number | null;
+  ringed: boolean;
 };
 
 export type Universe = {
@@ -37,6 +44,7 @@ export type Universe = {
 };
 
 export type GameState = {
+  schemaVersion: 2;
   seed: string;
   planetId: string;
   mode: 'on-foot' | 'ship';
@@ -45,6 +53,7 @@ export type GameState = {
   hazardProtection: number;
   shipFuel: number;
   jetpack: number;
+  stamina: number;
   inventory: Record<ResourceId, number>;
   discoveries: string[];
   discoverySubjects: string[];
@@ -52,8 +61,17 @@ export type GameState = {
   minedNodes: string[];
   position: { x: number; z: number };
   elapsedSeconds: number;
+  units: number;
+  sentinelHeat: number;
+  missionStep: number;
+  poiClaims: string[];
+  upgrades: { suit: number; tool: number; ship: number };
+  options: { quality: GraphicsQuality; sensitivity: number };
   notice: string;
 };
+
+export type GraphicsQuality = 'baixa' | 'media' | 'alta';
+export type UpgradeId = 'suit' | 'tool' | 'ship';
 
 export const RESOURCE_LABELS: Record<ResourceId, string> = {
   carbono: 'Carbono',
@@ -61,6 +79,11 @@ export const RESOURCE_LABELS: Record<ResourceId, string> = {
   sodio: 'Sódio',
   oxigenio: 'Oxigênio',
   combustivel: 'Combustível',
+  cristal: 'Cristal de Íon',
+  cobre: 'Cobre',
+  amoniaco: 'Amônia',
+  gel: 'Gel Criogênico',
+  celula: 'Célula de Energia',
 };
 
 export const CLIMATE_LABELS: Record<Climate, string> = {
@@ -81,6 +104,7 @@ const BIOMES = [
   'Oceano raso',
   'Bosque de espinhos',
 ];
+const WATER_BIOMES = new Set(['Pântano bioluminescente', 'Oceano raso']);
 const CLIMATES: Climate[] = [
   'ameno',
   'gelado',
@@ -134,13 +158,14 @@ export function createUniverse(seed: string): Universe {
     const climate = pick(CLIMATES, random);
     const resources = [...new Set([
       pick(['carbono', 'ferrita'] as ResourceId[], random),
-      pick(['sodio', 'oxigenio', 'combustivel'] as ResourceId[], random),
+      pick(['sodio', 'oxigenio', 'combustivel', 'cristal', 'cobre', 'amoniaco', 'gel'] as ResourceId[], random),
       'ferrita' as ResourceId,
     ])];
+    const biome = pick(BIOMES, random);
     return {
       id: `${seed}-p${index + 1}`,
       name: generatedName(random),
-      biome: pick(BIOMES, random),
+      biome,
       climate,
       temperature:
         climate === 'gelado'
@@ -156,6 +181,8 @@ export function createUniverse(seed: string): Universe {
       fauna: Array.from({ length: 3 }, () => `${pick(CREATURE_WORDS, random)} ${generatedName(random)}`),
       resources,
       orbitRadius: 5 + index * 2.8,
+      waterLevel: WATER_BIOMES.has(biome) ? -.26 + random() * .24 : null,
+      ringed: random() > .72,
     };
   });
   return {
@@ -173,6 +200,7 @@ export function getPlanet(universe: Universe, planetId: string) {
 export function createInitialState(seed = 'NOVA-7'): GameState {
   const universe = createUniverse(seed);
   return {
+    schemaVersion: 2,
     seed,
     planetId: universe.planets[0].id,
     mode: 'on-foot',
@@ -181,12 +209,18 @@ export function createInitialState(seed = 'NOVA-7'): GameState {
     hazardProtection: 88,
     shipFuel: 76,
     jetpack: 100,
+    stamina: 100,
     inventory: {
       carbono: 12,
       ferrita: 18,
       sodio: 10,
       oxigenio: 10,
       combustivel: 8,
+      cristal: 0,
+      cobre: 0,
+      amoniaco: 0,
+      gel: 0,
+      celula: 0,
     },
     discoveries: [],
     discoverySubjects: [],
@@ -194,6 +228,12 @@ export function createInitialState(seed = 'NOVA-7'): GameState {
     minedNodes: [],
     position: { x: 0, z: 0 },
     elapsedSeconds: 0,
+    units: 250,
+    sentinelHeat: 0,
+    missionStep: 0,
+    poiClaims: [],
+    upgrades: { suit: 0, tool: 0, ship: 0 },
+    options: { quality: 'media', sensitivity: 1 },
     notice: 'Sistema descoberto. Inicie sua exploração.',
   };
 }
@@ -211,12 +251,27 @@ export function loadGame(): GameState | null {
     return {
       ...defaults,
       ...parsed,
+      schemaVersion: 2,
       inventory: { ...defaults.inventory, ...parsed.inventory },
       position: parsed.position ?? defaults.position,
       discoveries: Array.isArray(parsed.discoveries) ? parsed.discoveries : [],
       discoverySubjects: Array.isArray(parsed.discoverySubjects) ? parsed.discoverySubjects : [],
       scannedSubjects: Array.isArray(parsed.scannedSubjects) ? parsed.scannedSubjects : [],
       minedNodes: Array.isArray(parsed.minedNodes) ? parsed.minedNodes : [],
+      stamina: typeof parsed.stamina === 'number' && Number.isFinite(parsed.stamina) ? parsed.stamina : defaults.stamina,
+      units: typeof parsed.units === 'number' && Number.isFinite(parsed.units) ? parsed.units : defaults.units,
+      sentinelHeat: typeof parsed.sentinelHeat === 'number' && Number.isFinite(parsed.sentinelHeat) ? parsed.sentinelHeat : 0,
+      missionStep: typeof parsed.missionStep === 'number' && Number.isFinite(parsed.missionStep) ? parsed.missionStep : 0,
+      poiClaims: Array.isArray(parsed.poiClaims) ? parsed.poiClaims : [],
+      upgrades: { ...defaults.upgrades, ...(parsed.upgrades ?? {}) },
+      options: {
+        ...defaults.options,
+        ...(parsed.options ?? {}),
+        quality: ['baixa', 'media', 'alta'].includes(parsed.options?.quality ?? '')
+          ? parsed.options?.quality as GraphicsQuality
+          : defaults.options.quality,
+        sensitivity: Math.min(2, Math.max(.5, Number(parsed.options?.sensitivity) || defaults.options.sensitivity)),
+      },
     };
   } catch {
     return null;
@@ -232,29 +287,43 @@ export function saveGame(state: GameState) {
   }
 }
 
+export function getWeatherIntensity(elapsedSeconds: number, seed: string, climate: Climate) {
+  if (climate === 'ameno') return 0;
+  const phase = elapsedSeconds / 28 + (hashSeed(seed) % 7);
+  return Math.max(0, Math.sin(phase)) * .72;
+}
+
 export function tickSurvival(state: GameState, deltaSeconds: number): GameState {
   const delta = Math.min(Math.max(deltaSeconds, 0), 2);
-  const climate = getPlanet(createUniverse(state.seed), state.planetId).climate;
-  const dangerRate = climate === 'ameno' ? 0.09 : 0.34;
+  const planet = getPlanet(createUniverse(state.seed), state.planetId);
+  const climate = planet.climate;
+  const storm = getWeatherIntensity(state.elapsedSeconds, state.seed, climate);
+  const dangerRate = climate === 'ameno' ? 0.06 : 0.2 + storm * .34;
   if (state.mode === 'ship') {
-    const shipFuel = Math.max(0, state.shipFuel - delta * 0.025);
+    const shipFuel = Math.max(0, state.shipFuel - delta * 0.025 * (1 - state.upgrades.ship * .1));
     return {
       ...state,
       shipFuel,
+      sentinelHeat: Math.max(0, state.sentinelHeat - delta * 2.4),
+      stamina: Math.min(100, state.stamina + delta * 5),
       elapsedSeconds: state.elapsedSeconds + delta,
       notice: state.shipFuel > 0 && shipFuel === 0 ? 'Combustível esgotado. Pouse para reabastecer.' : '',
     };
   }
-  const oxygenRate = climate === 'ameno' ? 0.15 : 0.28;
+  const suitEfficiency = 1 - state.upgrades.suit * .1;
+  const oxygenRate = (climate === 'ameno' ? 0.1 : 0.2 + storm * .16) * suitEfficiency;
   const oxygen = Math.max(0, state.oxygen - delta * oxygenRate);
-  const hazardProtection = Math.max(0, state.hazardProtection - delta * dangerRate);
+  const hazardProtection = Math.max(0, state.hazardProtection - delta * dangerRate * suitEfficiency);
+  const sentinelDamage = state.sentinelHeat > 68 ? delta * .34 : 0;
   const health = Math.max(0, state.health - (oxygen === 0 ? delta * 0.22 : 0) -
-    (hazardProtection === 0 ? delta * 0.3 : 0));
+    (hazardProtection === 0 ? delta * 0.3 : 0) - sentinelDamage);
   return {
     ...state,
     oxygen,
     hazardProtection,
     health,
+    stamina: Math.min(100, state.stamina + delta * 4),
+    sentinelHeat: Math.max(0, state.sentinelHeat - delta * .32),
     jetpack: Math.min(100, state.jetpack + delta * 2),
     elapsedSeconds: state.elapsedSeconds + delta,
     notice: state.health > 0 && health === 0 ? 'Traje sem suporte. A expedição precisa ser reiniciada.' : '',
@@ -278,12 +347,15 @@ export function mineResource(state: GameState, nodeId: string): GameState {
   const resources = source;
   const random = seededRandom(`${state.seed}:${state.planetId}:${nodeId}`);
   const resource = pick(resources, random);
-  const quantity = 2 + Math.floor(random() * 4);
+  const quantity = 2 + Math.floor(random() * 4) + state.upgrades.tool;
+  const sentinelHeat = Math.min(100, state.sentinelHeat + (nodeId.includes('-mineral-') ? 18 : 7) * (1 - state.upgrades.tool * .12));
+  const alerted = state.sentinelHeat < 68 && sentinelHeat >= 68;
   return {
     ...state,
     minedNodes: [...state.minedNodes, nodeId],
     inventory: { ...state.inventory, [resource]: state.inventory[resource] + quantity },
-    notice: `+${quantity} ${RESOURCE_LABELS[resource]} coletado`,
+    sentinelHeat,
+    notice: `${alerted ? 'SENTINELAS ALERTADOS · ' : ''}+${quantity} ${RESOURCE_LABELS[resource]} coletado`,
   };
 }
 
@@ -293,13 +365,17 @@ export function scanDiscovery(state: GameState, subjectId: string): GameState {
   }
   const random = seededRandom(`${state.seed}:${subjectId}:scan`);
   const discovery = `${generatedName(random)} · amostra ${state.discoveries.length + 1}`;
+  const unitsEarned = 120 + state.upgrades.tool * 35;
+  const totalDiscoveries = state.discoveries.length + 1;
   return {
     ...state,
     scannedSubjects: [...state.scannedSubjects, subjectId],
     discoveries: [...state.discoveries, discovery],
     discoverySubjects: [...state.discoverySubjects, subjectId],
     inventory: { ...state.inventory, oxigenio: state.inventory.oxigenio + 1 },
-    notice: `Nova descoberta: ${discovery}`,
+    units: state.units + unitsEarned,
+    missionStep: totalDiscoveries >= 3 ? Math.max(state.missionStep, 3) : state.missionStep,
+    notice: `Nova descoberta: ${discovery} · +${unitsEarned} unidades`,
   };
 }
 
@@ -307,6 +383,9 @@ const RECIPES: Record<RecipeId, { label: string; cost: Partial<Record<ResourceId
   oxigenio: { label: 'Recarga de oxigênio', cost: { carbono: 3, ferrita: 1 }, target: 'oxygen' },
   protecao: { label: 'Escudo climático', cost: { sodio: 3, ferrita: 2 }, target: 'hazardProtection' },
   combustivel: { label: 'Combustível de nave', cost: { carbono: 4, ferrita: 2 }, target: 'shipFuel' },
+  municao: { label: 'Carga de pulso', cost: { ferrita: 2, cristal: 1 }, target: 'sentinelHeat' },
+  bateria: { label: 'Bateria do jetpack', cost: { celula: 1, ferrita: 2 }, target: 'jetpack' },
+  kit: { label: 'Kit de reparo', cost: { cobre: 2, carbono: 2 }, target: 'health' },
 };
 
 export function craftItem(state: GameState, recipeId: RecipeId): GameState {
@@ -320,32 +399,97 @@ export function craftItem(state: GameState, recipeId: RecipeId): GameState {
   for (const [resource, amount] of Object.entries(recipe.cost)) {
     inventory[resource as ResourceId] -= amount ?? 0;
   }
+  if (recipeId === 'municao') {
+    inventory.celula += 3;
+    return { ...state, inventory, notice: '3 cargas de pulso fabricadas.' };
+  }
   const target = recipe.target;
-  const nextValue = Math.min(100, (state[target] as number) + 42);
+  const nextValue = Math.min(100, (state[target] as number) + (recipeId === 'kit' ? 34 : 42));
+  const missionStep = recipeId === 'combustivel' ? Math.max(state.missionStep, 1) : state.missionStep;
   return {
     ...state,
     inventory,
     [target]: nextValue,
+    missionStep,
     notice: `${recipe.label} recarregada`,
+  };
+}
+
+const UPGRADE_COSTS: Record<UpgradeId, number[]> = {
+  suit: [180, 420, 780],
+  tool: [220, 500, 900],
+  ship: [260, 600, 1000],
+};
+
+export function upgradeEquipment(state: GameState, upgrade: UpgradeId): GameState {
+  const level = state.upgrades[upgrade];
+  if (level >= 3) return { ...state, notice: 'Equipamento já está no nível máximo.' };
+  const cost = UPGRADE_COSTS[upgrade][level];
+  if (state.units < cost) return { ...state, notice: `São necessárias ${cost} unidades para este aprimoramento.` };
+  return {
+    ...state,
+    units: state.units - cost,
+    upgrades: { ...state.upgrades, [upgrade]: level + 1 },
+    notice: `Aprimoramento instalado · nível ${level + 1}`,
+  };
+}
+
+const POI_LORE = [
+  'Uma inscrição registra que as marés de luz voltavam a cada 400 órbitas.',
+  'O painel preserva uma rota traçada por exploradores que nunca retornaram.',
+  'As paredes guardam a marca de uma civilização que estudava as tempestades.',
+];
+
+export function claimPointOfInterest(state: GameState, poiId: string): GameState {
+  if (state.mode !== 'on-foot') return { ...state, notice: 'Pouse para explorar este local.' };
+  if (state.poiClaims.includes(poiId)) return { ...state, notice: 'Este local já foi explorado.' };
+  const random = seededRandom(`${state.seed}:${state.planetId}:${poiId}:loot`);
+  const resource = pick(['cristal', 'cobre', 'amoniaco', 'gel', 'celula'] as ResourceId[], random);
+  const amount = 2 + Math.floor(random() * 4);
+  const units = 40 + Math.floor(random() * 90);
+  const lore = POI_LORE[Math.floor(random() * POI_LORE.length)];
+  return {
+    ...state,
+    poiClaims: [...state.poiClaims, poiId],
+    inventory: { ...state.inventory, [resource]: state.inventory[resource] + amount },
+    units: state.units + units,
+    notice: `${lore} +${amount} ${RESOURCE_LABELS[resource]} · +${units} unidades`,
+  };
+}
+
+export function firePulse(state: GameState): GameState {
+  if (state.inventory.celula < 1 && state.inventory.cristal < 1) {
+    return { ...state, notice: 'Sem carga de pulso. Fabrique munição na mochila.' };
+  }
+  const inventory = { ...state.inventory };
+  if (inventory.celula > 0) inventory.celula -= 1;
+  else inventory.cristal -= 1;
+  return {
+    ...state,
+    inventory,
+    sentinelHeat: Math.max(0, state.sentinelHeat - 24),
+    notice: 'Pulso disparado · ameaça repelida',
   };
 }
 
 export function travelToPlanet(state: GameState, planetId: string): GameState {
   const universe = createUniverse(state.seed);
   if (!universe.planets.some((planet) => planet.id === planetId)) return state;
-  if (state.shipFuel < 12) return { ...state, notice: 'Combustível insuficiente para saltar.' };
+  const fuelCost = Math.max(6, 12 - state.upgrades.ship * 2);
+  if (state.shipFuel < fuelCost) return { ...state, notice: 'Combustível insuficiente para saltar.' };
   return {
     ...state,
     planetId,
     mode: 'ship',
-    shipFuel: state.shipFuel - 12,
+    shipFuel: state.shipFuel - fuelCost,
     position: { x: 0, z: 0 },
     notice: `Rota calculada para ${getPlanet(universe, planetId).name}`,
   };
 }
 
 export function jumpToNextSystem(state: GameState): GameState {
-  if (state.shipFuel < 20) return { ...state, notice: 'Combustível insuficiente para o salto estelar.' };
+  const fuelCost = Math.max(11, 20 - state.upgrades.ship * 3);
+  if (state.shipFuel < fuelCost) return { ...state, notice: 'Combustível insuficiente para o salto estelar.' };
   const nextSeed = `${state.seed}-NX${state.elapsedSeconds.toFixed(0)}-${state.discoveries.length}`;
   const nextUniverse = createUniverse(nextSeed);
   return {
@@ -353,7 +497,8 @@ export function jumpToNextSystem(state: GameState): GameState {
     seed: nextSeed,
     planetId: nextUniverse.planets[0].id,
     mode: 'ship',
-    shipFuel: state.shipFuel - 20,
+    missionStep: Math.max(state.missionStep, 2),
+    shipFuel: state.shipFuel - fuelCost,
     position: { x: 0, z: 0 },
     notice: `Salto concluído: ${nextUniverse.systemName}`,
   };
