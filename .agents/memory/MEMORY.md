@@ -1,0 +1,1 @@
+- [Marcadores em cenas 3D](spatial-markers.md) — prefira rótulos em meshes; desmontar portals `Html` ao trocar a cena causou erro de `removeChild`.

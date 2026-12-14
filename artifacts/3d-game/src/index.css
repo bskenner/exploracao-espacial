@@ -265,8 +265,28 @@ button:focus-visible { outline: 2px solid #f2c66d; outline-offset: 3px; }
 .upgrade-glyph,.poi-symbol { width: 35px; height: 35px; flex: none; display: grid; place-items: center; border-radius: 8px; color: #e8c572; background: rgba(229,190,102,.1); }.upgrade-copy .upgrade-level { margin-top: 3px; }
 .upgrade-row .craft-button:disabled,.poi-row .craft-button:disabled { cursor: default; opacity: .5; }.poi-symbol { font: 19px 'Space Grotesk',sans-serif; }.poi-copy .eyebrow { font-size: 7px; color: #bba86c; }
 .pulse-action { border-color: rgba(235,137,117,.27); }.pulse-action .keycap { color: #f0a28d; border-color: rgba(235,137,117,.39); }
+.poi-target-line { display: flex; align-items: center; gap: 4px; color: #c8d7a7 !important; }
+.flight-telemetry { position: absolute; z-index: 2; top: 82px; left: 50%; transform: translateX(-50%); min-width: 205px; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 9px 12px; color: #e8ece0; border-radius: 8px; }
+.flight-telemetry-title { display: flex; align-items: center; gap: 6px; color: #a9c9db; font: 7px var(--app-font-mono); letter-spacing: .1em; }
+.flight-telemetry-title .pulse-dot { width: 4px; height: 4px; background: #9fe0d0; border-radius: 50%; }
+.flight-telemetry > strong { grid-row: span 2; align-self: center; color: #f2d185; font: 600 17px 'DM Mono',monospace; }.flight-telemetry > strong small { color: #91a49f; font-size: 7px; }
+.flight-target { color: #9eaaa9; font: 7px var(--app-font-mono); letter-spacing: .06em; }
+.flight-transition { position: absolute; z-index: 1.5; inset: 0; display: grid; place-items: center; overflow: hidden; pointer-events: none; }
+.flight-transition i { position: absolute; inset: -30%; background: repeating-linear-gradient(12deg, transparent 0 8%, rgba(172,224,255,.55) 8.15% 8.28%, transparent 8.5% 12%); opacity: 0; }
+.flight-transition b { position: absolute; width: 22vmin; height: 22vmin; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.92), rgba(145,214,255,.35) 22%, transparent 70%); opacity: 0; }
+.flight-transition.launching { background: radial-gradient(ellipse at 50% 58%, rgba(84,185,231,.34), rgba(12,37,72,.18) 47%, transparent 82%); animation: atmosphere-exit 4.2s ease-out both; }
+.flight-transition.landing { background: radial-gradient(ellipse at 50% 58%, rgba(255,166,99,.4), rgba(192,89,82,.17) 46%, transparent 82%); animation: atmosphere-entry 4.2s ease-in both; }
+.flight-transition.warp { background: radial-gradient(circle, rgba(222,242,255,.88), rgba(108,171,255,.34) 18%, rgba(6,9,30,.12) 66%); animation: warp-flash 2.1s ease-in-out both; }
+.flight-transition.warp i { opacity: .82; animation: warp-streaks .8s ease-in infinite; }
+.flight-transition.warp b { animation: warp-core 2.1s ease-in-out both; }
+@keyframes atmosphere-exit { 0% { opacity: .95; } 70% { opacity: .24; } 100% { opacity: .95; } }
+@keyframes atmosphere-entry { 0% { opacity: 0; } 35% { opacity: .8; } 76% { opacity: .68; } 100% { opacity: .95; } }
+@keyframes warp-flash { 0% { opacity: 0; } 12% { opacity: 1; } 74% { opacity: .76; } 100% { opacity: 0; } }
+@keyframes warp-streaks { from { transform: scale(.45) rotate(0deg); } to { transform: scale(1.8) rotate(18deg); } }
+@keyframes warp-core { 0%,100% { opacity: 0; transform: scale(.2); } 20%,60% { opacity: 1; transform: scale(2.5); } }
 @media (max-width: 700px) {
   .mission-panel { top: 365px; right: 12px; width: 146px; min-height: 56px; padding: 7px; gap: 6px; }.mission-icon { width: 25px; height: 25px; }.mission-copy .eyebrow { font-size: 6px; }.mission-copy strong { font-size: 8px; }.mission-copy small { font-size: 7px; }.mission-panel > svg { width: 11px; }
   .weather-alert { top: 154px; left: 12px; right: auto; transform: none; max-width: calc(100vw - 24px); white-space: nowrap; }.weather-alert strong { font-size: 7px; }.weather-alert small { font-size: 7px; }.toast-message { top: 104px; max-width: calc(100vw - 24px); white-space: normal; text-align: center; }
+  .flight-telemetry { top: 159px; left: 12px; transform: none; min-width: 0; width: min(190px, calc(100vw - 24px)); padding: 7px 9px; }.flight-telemetry-title,.flight-target { font-size: 6px; }.flight-telemetry > strong { font-size: 13px; }
   .mission-row,.upgrade-row,.poi-row { gap: 7px; padding: 8px; }.mission-row-state { display: none; }.upgrade-copy strong,.poi-copy strong { font-size: 9px; }.upgrade-copy small,.poi-copy small { font-size: 7px; }.mission-row-copy small { font-size: 8px; }.upgrade-row .craft-button,.poi-row .craft-button { font-size: 7px; padding: 7px 6px; }
 }

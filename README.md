@@ -1,61 +1,57 @@
-# Exploração Espacial 🚀
+# Mundo Avesso
 
-Jogo de **exploração espacial e sobrevivência** no navegador, inspirado em **No Man's Sky**. Você é um explorador perdido em um universo gerado proceduralmente: cada *seed* cria um sistema estelar com cinco planetas, cada um com bioma, clima, cores de céu e solo, relevo, flora, fauna e recursos próprios. Saltos estelares levam a novos sistemas, então sempre há mais mundos para descobrir.
+Jogo 3D de navegador em português do Brasil, focado em exploração espacial livre e sobrevivência. Sistemas e planetas são gerados a partir de uma seed; cada mundo combina clima, bioma, terreno, recursos, flora, fauna e locais de interesse.
 
-> Protótipo jogável em 3D (React + Three.js / React Three Fiber), feito com o Replit Agent.
+## Recursos
 
-## 🎮 Jogar online
+- Exploração a pé em primeira/terceira pessoa, com corrida, jetpack e suporte de vida.
+- Mineração de plantas e minerais, catálogo de descobertas, mochila e receitas de crafting.
+- Pontos de interesse com estruturas físicas, marcador de sinal, saque e lore; cada local pode ser coletado uma vez por expedição.
+- Decolagem contínua da superfície até a órbita, voo livre em 3D, aproximação e pouso em planetas do sistema.
+- Sistemas navegáveis com planetas atmosféricos, anéis gerados por planeta, campo de estrelas e nebulosas; saltos usam combustível e exibem um efeito de warp.
+- Nave low-poly com propulsores luminosos e câmera suave em terceira pessoa.
+- Drones sentinelas aparecem quando o alerta sobe, patrulham e disparam; o pulso defensivo pode desativá-los temporariamente.
+- Sons sintetizados no navegador, com efeitos de campo, motores, sentinelas, warp e ambiente.
+- Qualidade gráfica Baixa, Média e Alta, sensibilidade do mouse e volume de áudio.
+- Salvamento automático no `localStorage`; dados antigos continuam carregando com os novos valores padrão de opções.
 
-O projeto fica hospedado no Replit: **https://replit.com/@bskenner86/exploracao-espacial**
+## Executar
 
-## ✨ O que tem no jogo
+Na raiz do workspace:
 
-- **Universo procedural**: sistemas com 5 planetas gerados a partir de uma seed (biomas como floresta de cristais, deserto de vidro, pântano bioluminescente…).
-- **Climas variados**: ameno, gelado, tóxico, radioativo e superaquecido, cada um com sua temperatura.
-- **Sobrevivência**: oxigênio, proteção contra perigos do ambiente (traje), vida, jetpack e combustível da nave. Em climas hostis os recursos caem mais rápido; sem oxigênio ou proteção, a vida diminui.
-- **Mineração**: colete carbono, ferrita, sódio, oxigênio e combustível de plantas, cristais e depósitos.
-- **Escaneamento e descobertas**: escaneie formas de vida e cataloge criaturas no diário de campo.
-- **Crafting (montagem)**: recarga de oxigênio, escudo climático e combustível de nave.
-- **Nave**: embarque, pilote, viaje entre os planetas do sistema e faça saltos para novos sistemas.
-- **Salvamento automático** no navegador (localStorage).
-
-## 🕹️ Controles
-
-| Tecla | Ação |
-| --- | --- |
-| **W A S D** / setas | Andar ou pilotar a nave |
-| **Mouse** | Olhar ao redor (clique duplo na cena para ativar) |
-| **Espaço** | Jetpack / impulso vertical da nave |
-| **Shift** | Impulso da nave / correr |
-| **C** / **Ctrl** | Descer em voo |
-| **Clique** | Minerar plantas e cristais / catalogar criatura visível |
-| **E** | Escanear a próxima forma de vida |
-| **F** | Embarcar / desembarcar da nave |
-| **Tab** | Abrir mochila e montagem |
-| **?** ou **H** | Abrir a ajuda de controles |
-| **Esc** | Fechar janelas |
-
-## 🛠️ Rodar localmente
-
-O projeto é um monorepo **pnpm** (workspaces). Requer Node.js 20+ e pnpm.
-
-```bash
-# instalar dependências (use pnpm; npm/yarn são bloqueados pelo preinstall)
-pnpm install
-
-# rodar o jogo em modo desenvolvimento
-PORT=3000 BASE_PATH=/ pnpm --filter @workspace/3d-game run dev
-# abra http://localhost:3000
-
-# build de produção (saída em artifacts/3d-game/dist/public)
-PORT=3000 BASE_PATH=/ pnpm --filter @workspace/3d-game run build
+```sh
+pnpm --filter @workspace/3d-game run dev
 ```
 
-As variáveis `PORT` e `BASE_PATH` são obrigatórias para o servidor/build do Vite do jogo.
+Para validar os pacotes do workspace:
 
-## 📁 Estrutura
+```sh
+pnpm run typecheck
+pnpm run build
+```
 
-- `artifacts/3d-game/`: o jogo (Vite + React + Three.js)
-  - `src/game/engine.ts`: geração procedural, sobrevivência, mineração, crafting, viagens e salvamento
-  - `src/pages/game.tsx`: cena 3D, controles e interface (HUD, mochila, carta estelar, ajuda)
-- `artifacts/api-server/`, `lib/`: estrutura padrão do workspace Replit (API/DB), não usada pelo jogo diretamente
+O jogo não precisa de servidor ou conta externa. O progresso fica no armazenamento local do navegador.
+
+## Controles
+
+| Tecla/ação | A pé | Nave |
+| --- | --- | --- |
+| `W A S D` ou setas | Andar | Pilotar em 3D |
+| `Espaço` | Jetpack | Ganhar altitude |
+| `C` | Descer com o jetpack | Perder altitude |
+| `Shift` | Correr | Impulso |
+| `Mouse` | Olhar ao redor | Mirar e orientar |
+| Clique duplo na cena | Ativar captura do mouse | Ativar captura do mouse |
+| Clique esquerdo | Minerar o alvo visível | — |
+| `E` | Saquear sinal próximo; sem sinal ao alcance, escanear | Escanear |
+| `Q` | Disparar pulso defensivo | Disparar pulso defensivo |
+| `F` | Embarcar e iniciar a decolagem | Pousar ao se aproximar de um planeta |
+| `M` | Abrir mapa do sistema | Abrir mapa do sistema |
+| `R` | Abrir locais de interesse | Abrir locais de interesse |
+| `U` | Abrir aprimoramentos | Abrir aprimoramentos |
+| `O` | Abrir qualidade, sensibilidade e áudio | Abrir qualidade, sensibilidade e áudio |
+| `Tab` | Abrir mochila e montagem | Abrir mochila e montagem |
+| `?` ou `H` | Abrir ajuda | Abrir ajuda |
+| `Esc` | Fechar painel ou menu | Fechar painel ou menu |
+
+O pulso `Q` consome uma carga fabricada com recursos. O pouso automático começa ao chegar perto o suficiente de um planeta; `F` também inicia o pouso quando a nave está dentro do alcance.

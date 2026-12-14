@@ -1,7 +1,8 @@
 import { useFrame, useThree } from '@react-three/fiber';
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import type { Climate, GraphicsQuality, Planet } from './engine';
+import { getPointOfInterestPosition } from './space-world';
 
 const SurfacePostProcessing = lazy(() => import('./surface-postprocessing'));
 
@@ -630,6 +631,85 @@ function MineralNode({ position, nodeId, color, onMine }: {
   </group>;
 }
 
+function SurfacePointOfInterest({ planet, index, sampleHeight, claimed, onClaim }: {
+  planet: Planet;
+  index: number;
+  sampleHeight: TerrainSampler;
+  claimed: boolean;
+  onClaim: (index: number) => void;
+}) {
+  const beacon = useRef<THREE.Mesh>(null);
+  const label = useRef<THREE.Mesh>(null);
+  const point = useMemo(() => getPointOfInterestPosition(planet.id, index), [planet.id, index]);
+  const y = worldHeightAt(point.x, point.z, sampleHeight);
+  const names = ['MONÓLITO', 'SUPRIMENTOS', 'DESTROÇOS'];
+  const markerTexture = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 168;
+    const context = canvas.getContext('2d');
+    if (!context) return null;
+    context.fillStyle = claimed ? 'rgba(18, 26, 27, 0.72)' : 'rgba(12, 22, 27, 0.92)';
+    context.beginPath();
+    context.roundRect(8, 8, 496, 152, 22);
+    context.fill();
+    context.strokeStyle = claimed ? 'rgba(150, 178, 156, 0.45)' : 'rgba(191, 224, 197, 0.8)';
+    context.lineWidth = 3;
+    context.stroke();
+    context.beginPath();
+    context.arc(68, 84, 31, 0, Math.PI * 2);
+    context.strokeStyle = claimed ? 'rgba(150, 178, 156, 0.5)' : '#bde7c4';
+    context.lineWidth = 3;
+    context.stroke();
+    context.textBaseline = 'middle';
+    context.textAlign = 'center';
+    context.font = 'bold 29px monospace';
+    context.fillStyle = claimed ? '#9eaca2' : '#dff5df';
+    context.fillText(String(index + 1), 68, 84);
+    context.textAlign = 'left';
+    context.font = 'bold 27px monospace';
+    context.fillText(names[index], 122, 66);
+    context.font = '18px monospace';
+    context.fillStyle = claimed ? '#9eaca2' : '#a4c9ab';
+    context.fillText(claimed ? 'CATALOGADO' : 'SINAL · E', 122, 112);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  }, [claimed, index]);
+
+  useFrame(({ clock, camera }) => {
+    if (beacon.current) {
+      beacon.current.rotation.y = clock.elapsedTime * 0.55;
+      beacon.current.scale.setScalar(0.9 + Math.sin(clock.elapsedTime * 2.1 + index) * 0.09);
+    }
+    if (label.current) label.current.quaternion.copy(camera.quaternion);
+  });
+  useEffect(() => () => markerTexture?.dispose(), [markerTexture]);
+
+  return <group
+    position={[point.x, y, point.z]}
+    onClick={(event) => { event.stopPropagation(); if (!claimed) onClaim(index); }}
+  >
+    {index === 0 ? <>
+      <mesh position={[0, 0.55, 0]} castShadow><cylinderGeometry args={[0.52, 0.82, 1.1, 6]} /><meshStandardMaterial color="#686c68" roughness={0.86} /></mesh>
+      <mesh position={[0, 1.43, 0]} rotation={[0.18, 0.28, 0]} castShadow><octahedronGeometry args={[0.58, 0]} /><meshStandardMaterial color={planet.accentColor} emissive={planet.accentColor} emissiveIntensity={0.28} metalness={0.25} roughness={0.35} /></mesh>
+      <mesh ref={beacon} position={[0, 1.5, 0]}><torusGeometry args={[0.8, 0.035, 5, 24]} /><meshBasicMaterial color={planet.accentColor} transparent opacity={claimed ? 0.16 : 0.72} /></mesh>
+    </> : index === 1 ? <>
+      <mesh position={[0, 0.42, 0]} rotation={[0, 0.18, 0]} castShadow><boxGeometry args={[1.15, 0.84, 0.88]} /><meshStandardMaterial color="#a6794c" metalness={0.22} roughness={0.7} /></mesh>
+      <mesh position={[0, 0.43, 0.46]}><boxGeometry args={[0.77, 0.54, 0.04]} /><meshStandardMaterial color="#374c55" metalness={0.44} roughness={0.33} /></mesh>
+      <mesh ref={beacon} position={[0, 1.05, 0]}><sphereGeometry args={[0.13, 8, 6]} /><meshBasicMaterial color={claimed ? '#7b8b83' : '#b5f4c7'} /></mesh>
+    </> : <>
+      <mesh position={[0, 0.3, 0]} rotation={[0.16, 0.35, -0.32]} castShadow><capsuleGeometry args={[0.3, 1.55, 4, 7]} /><meshStandardMaterial color="#535d62" metalness={0.42} roughness={0.62} /></mesh>
+      <mesh position={[-0.75, 0.16, 0.12]} rotation={[0.3, 0.2, 0.56]} castShadow><boxGeometry args={[1.1, 0.08, 0.56]} /><meshStandardMaterial color="#6f7775" metalness={0.38} roughness={0.65} /></mesh>
+      <mesh position={[0.58, 0.28, -0.06]} rotation={[0, 0.3, -0.72]}><coneGeometry args={[0.28, 0.9, 5]} /><meshStandardMaterial color="#68767a" metalness={0.4} roughness={0.59} /></mesh>
+    </>}
+    {markerTexture && <mesh ref={label} position={[0, 2.35, 0]} renderOrder={20} raycast={() => null}>
+      <planeGeometry args={[2.5, 0.82]} />
+      <meshBasicMaterial map={markerTexture} transparent depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+    </mesh>}
+  </group>;
+}
+
 function SurfaceScatter({ planet, quality, sampleHeight }: {
   planet: Planet;
   quality: GraphicsQuality;
@@ -756,7 +836,7 @@ function MiningBeam({ player, look, active, color }: {
   </mesh>;
 }
 
-export function PlanetSurface({ planet, starColor, quality, stormIntensity, elapsedSeconds, player, look, mining, onMine, onScan }: {
+export function PlanetSurface({ planet, starColor, quality, stormIntensity, elapsedSeconds, player, look, mining, claimedPoiIds, onMine, onScan, onClaimPoi }: {
   planet: Planet;
   starColor: string;
   quality: GraphicsQuality;
@@ -765,8 +845,10 @@ export function PlanetSurface({ planet, starColor, quality, stormIntensity, elap
   player: PlayerRef;
   look: LookRef;
   mining: boolean;
+  claimedPoiIds: string[];
   onMine: (nodeId: string) => void;
   onScan: (subjectId: string) => void;
+  onClaimPoi: (index: number) => void;
 }) {
   const sampleHeight = useMemo(() => createTerrainSampler(planet), [planet.id, planet.terrain]);
   const dayTime = useRef(elapsedSeconds);
@@ -823,6 +905,14 @@ export function PlanetSurface({ planet, starColor, quality, stormIntensity, elap
       nodeId={`${planet.id}-fauna-${index + 1}`}
       onScan={onScan}
       variant={(index + faunaVariantOffset) % 3}
+    />)}
+    {[0, 1, 2].map((index) => <SurfacePointOfInterest
+      key={`${planet.id}-poi-${index + 1}`}
+      planet={planet}
+      index={index}
+      sampleHeight={sampleHeight}
+      claimed={claimedPoiIds.includes(`${planet.id}-poi-${index + 1}`)}
+      onClaim={onClaimPoi}
     />)}
     <Scout player={player} />
     <MiningBeam player={player} look={look} active={mining} color={planet.accentColor} />

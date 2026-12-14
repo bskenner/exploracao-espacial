@@ -6,8 +6,10 @@ export type GraphicsQuality = 'baixa' | 'media' | 'alta';
 export interface QualitySettingsPanelProps {
   quality: GraphicsQuality;
   sensitivity: number;
+  volume: number;
   onQualityChange: (quality: GraphicsQuality) => void;
   onSensitivityChange: (sensitivity: number) => void;
+  onVolumeChange: (volume: number) => void;
   onClose: () => void;
 }
 
@@ -26,8 +28,10 @@ const qualityOptions: {
 export default function QualitySettingsPanel({
   quality,
   sensitivity,
+  volume,
   onQualityChange,
   onSensitivityChange,
+  onVolumeChange,
   onClose,
 }: QualitySettingsPanelProps) {
   const dialogRef = useRef<HTMLElement>(null);
@@ -90,6 +94,8 @@ export default function QualitySettingsPanel({
 
   const safeSensitivity = Math.min(2, Math.max(0.5, sensitivity));
   const sensitivityLabel = `${safeSensitivity.toFixed(1).replace('.', ',')}×`;
+  const safeVolume = Math.min(1, Math.max(0, volume));
+  const volumeLabel = `${Math.round(safeVolume * 100)}%`;
 
   return (
     <div
@@ -206,6 +212,40 @@ export default function QualitySettingsPanel({
           <div className="ma-range-caption" aria-hidden="true">
             <span>PRECISA</span>
             <span>ÁGIL</span>
+          </div>
+        </fieldset>
+
+        <fieldset className="ma-settings-group ma-audio-group">
+          <legend>
+            <span className="ma-setting-number">03</span>
+            <span className="ma-setting-title">Volume do áudio</span>
+            <span className="ma-setting-unit">SOM</span>
+          </legend>
+          <div className="ma-sensitivity-readout">
+            <span>Efeitos e ambiente</span>
+            <output htmlFor="ma-volume" aria-live="polite">{volumeLabel}</output>
+          </div>
+          <div className="ma-range-wrap">
+            <span className="ma-range-end ma-range-low" aria-hidden="true">0%</span>
+            <input
+              id="ma-volume"
+              className="ma-sensitivity-range"
+              type="range"
+              min="0"
+              max="1"
+              step="0.01"
+              value={safeVolume}
+              onChange={(event) => onVolumeChange(Number(event.currentTarget.value))}
+              aria-label="Volume dos efeitos e do ambiente"
+              aria-valuetext={`${volumeLabel} de volume`}
+              data-testid="input-audio-volume"
+              style={{ '--ma-range-progress': `${safeVolume * 100}%` } as CSSProperties}
+            />
+            <span className="ma-range-end ma-range-high" aria-hidden="true">100%</span>
+          </div>
+          <div className="ma-range-caption" aria-hidden="true">
+            <span>MUDO</span>
+            <span>IMERSIVO</span>
           </div>
         </fieldset>
 

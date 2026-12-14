@@ -15,6 +15,10 @@ import {
   type GameState, type GraphicsQuality, type Planet, type RecipeId, type ResourceId, type UpgradeId,
 } from '@/game/engine';
 import { PlanetSurface } from '@/game/planet-surface';
+import { SpaceScene } from '@/game/space-scene';
+import { SentinelDrones } from '@/game/sentinel-drones';
+import { playGameSound, setAudioVolume, stopShipEngine, unlockGameAudio } from '@/game/audio';
+import { getPointOfInterestPosition, getSystemPlanetPosition, getSystemPlanetRadius } from '@/game/space-world';
 import QualitySettingsPanel from '@/components/quality-settings-panel';
 
 const SEED = 'serra-de-vidro-07';
@@ -36,6 +40,8 @@ const POINTS_OF_INTEREST = [
   { name: 'Caixa de suprimentos', type: 'Suprimentos', icon: '▣' },
   { name: 'Nave acidentada', type: 'Destroços', icon: '△' },
 ];
+type FlightPhase = 'landed' | 'launching' | 'orbit' | 'landing' | 'warp' | 'settling';
+type QueuedRoute = { kind: 'planet'; planetId: string } | { kind: 'system' };
 const MISSION_STEPS = [
   { title: 'Reparar a nave', detail: 'Monte combustível para liberar o primeiro salto.' },
   { title: 'Primeiro salto', detail: 'Visite um novo sistema pelo mapa estelar.' },
@@ -48,61 +54,59 @@ const UPGRADE_INFO: Record<UpgradeId, { title: string; detail: string; costs: nu
   ship: { title: 'Nave Ícaro', detail: 'Amplia a autonomia para saltos e exploração espacial.', costs: [260, 600, 1000] },
 };
 
-function Stars() {
-  const ref = useRef<THREE.Points>(null);
-  const points = useMemo(() => {
-    const arr = new Float32Array(850 * 3);
-    let seed = 1307;
-    const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
-    for (let i = 0; i < arr.length; i += 3) {
-      arr[i] = (rand() - .5) * 150;
-      arr[i + 1] = rand() * 75 - 3;
-      arr[i + 2] = -rand() * 90 - 18;
-    }
-    return arr;
-  }, []);
-  useFrame((_, delta) => { if (ref.current) ref.current.rotation.y += delta * .002; });
-  return <points ref={ref}>
-    <bufferGeometry><bufferAttribute attach="attributes-position" args={[points, 3]} /></bufferGeometry>
-    <pointsMaterial color="#d5e2e5" size={.12} sizeAttenuation transparent opacity={.8} />
-  </points>;
-}
-
-function PlanetBackdrop({ color, accent }: { color: string; accent: string }) {
-  return <group position={[7, 12, -43]}>
-    <mesh><sphereGeometry args={[12, 48, 36]} /><meshStandardMaterial color={color} roughness={1} /></mesh>
-    <mesh position={[-1.8, 1.6, 8.9]} scale={[1, .18, .13]} rotation={[.1, .3, -.18]}>
-      <torusGeometry args={[9, .38, 4, 70]} /><meshBasicMaterial color={accent} transparent opacity={.68} />
-    </mesh>
-  </group>;
-}
-
-function Ship({ player, inShip }: {
+function Ship({ player, look, inShip }: {
   player: MutableRefObject<{ x: number; z: number; jump: number }>;
+  look: MutableRefObject<{ x: number; y: number }>;
   inShip: boolean;
 }) {
   const ref = useRef<THREE.Group>(null);
+  const flames = useRef<THREE.Group>(null);
   useFrame(({ clock }, delta) => {
     if (!ref.current) return;
     const target = inShip
-      ? new THREE.Vector3(player.current.x, 1.1 + player.current.jump * 2.4, player.current.z - 2)
+      ? new THREE.Vector3(player.current.x, 1.1 + player.current.jump, player.current.z - 2)
       : new THREE.Vector3(-5.8, 1.1, -2);
     ref.current.position.lerp(target, 1 - Math.exp(-delta * 5));
-    ref.current.position.y += Math.sin(clock.elapsedTime * 1.1) * .0015;
-    if (inShip) ref.current.rotation.y = THREE.MathUtils.damp(ref.current.rotation.y, lookDirection(player.current.x), 4, delta);
+    ref.current.position.y += Math.sin(clock.elapsedTime * 1.1) * .012;
+    if (inShip) ref.current.rotation.y = THREE.MathUtils.damp(ref.current.rotation.y, look.current.x, 4, delta);
+    if (flames.current) {
+      flames.current.visible = inShip;
+      flames.current.scale.setScalar(0.82 + Math.sin(clock.elapsedTime * 24) * 0.11);
+    }
   });
   return <group ref={ref} position={[-5.8, 1.1, -2]} rotation={[0, -.22, 0]}>
-    <mesh castShadow rotation={[0, 0, Math.PI / 2]}><capsuleGeometry args={[.58, 2.5, 5, 12]} /><meshStandardMaterial color="#d8d4c9" metalness={.34} roughness={.48} /></mesh>
-    <mesh position={[0, .18, -.2]} castShadow><sphereGeometry args={[.51, 20, 12]} /><meshStandardMaterial color="#56aebe" metalness={.55} roughness={.22} /></mesh>
-    <mesh position={[1.53, -.13, 0]} rotation={[0, 0, Math.PI / 2]}><cylinderGeometry args={[.19, .3, .66, 12]} /><meshStandardMaterial color="#e9a658" emissive="#9d3e19" emissiveIntensity={1.4} /></mesh>
-    <mesh position={[-.1, -.63, -.1]} rotation={[0, 0, -.14]}><boxGeometry args={[1.18, .12, .74]} /><meshStandardMaterial color="#596d76" metalness={.4} /></mesh>
-    <mesh position={[-.3, -.9, -.1]}><cylinderGeometry args={[.055, .055, .7, 8]} /><meshStandardMaterial color="#b4c0b7" /></mesh>
-    <mesh position={[.5, -.9, -.1]}><cylinderGeometry args={[.055, .055, .7, 8]} /><meshStandardMaterial color="#b4c0b7" /></mesh>
+    <mesh castShadow rotation={[0, 0, Math.PI / 2]}><capsuleGeometry args={[.42, 2.45, 5, 10]} /><meshStandardMaterial color="#d8d4c9" metalness={.46} roughness={.38} /></mesh>
+    <mesh position={[0, .04, -.08]} rotation={[-Math.PI / 2, 0, 0]} castShadow><coneGeometry args={[.43, 1.12, 7]} /><meshStandardMaterial color="#bfcac6" metalness={.42} roughness={.31} /></mesh>
+    <mesh position={[0, .24, -.35]} castShadow><capsuleGeometry args={[.34, .7, 4, 10]} /><meshStandardMaterial color="#61b9c5" metalness={.52} roughness={.16} emissive="#164958" emissiveIntensity={.32} /></mesh>
+    <mesh position={[0, -.42, .08]} castShadow><boxGeometry args={[2.85, .11, 1.36]} /><meshStandardMaterial color="#566d78" metalness={.48} roughness={.39} /></mesh>
+    <mesh position={[0, -.31, .3]} rotation={[0, 0, Math.PI / 2]}><boxGeometry args={[.75, .16, .32]} /><meshStandardMaterial color="#be9d66" metalness={.35} roughness={.53} /></mesh>
+    <mesh position={[-1.2, -.24, .16]} rotation={[0, -.12, .24]}><boxGeometry args={[.43, .14, .86]} /><meshStandardMaterial color="#b8c4bf" metalness={.38} /></mesh>
+    <mesh position={[1.2, -.24, .16]} rotation={[0, .12, -.24]}><boxGeometry args={[.43, .14, .86]} /><meshStandardMaterial color="#b8c4bf" metalness={.38} /></mesh>
+    <mesh position={[0, .48, .36]} rotation={[Math.PI / 2, 0, 0]}><coneGeometry args={[.25, .72, 5]} /><meshStandardMaterial color="#788892" metalness={.55} /></mesh>
+    {[-.55, .55].map((x) => <group key={x} position={[x, -.03, 1.32]}>
+      <mesh rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[.25, .31, .38, 10]} /><meshStandardMaterial color="#3d4c54" metalness={.65} roughness={.28} /></mesh>
+      <mesh rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[.17, .2, .06, 10]} /><meshStandardMaterial color="#efaa5f" emissive="#d75b2b" emissiveIntensity={1.25} /></mesh>
+    </group>)}
+    <group ref={flames} visible={false}>
+      {[-.55, .55].map((x) => <mesh key={x} position={[x, -.03, 1.75]} rotation={[Math.PI / 2, 0, 0]}>
+        <coneGeometry args={[.21, .98, 8]} />
+        <meshBasicMaterial color="#ff9f55" transparent opacity={.8} toneMapped={false} />
+      </mesh>)}
+      <pointLight position={[0, 0, 2.1]} color="#ff8953" intensity={3} distance={8} />
+    </group>
   </group>;
 }
 
-function lookDirection(x: number) {
-  return THREE.MathUtils.clamp(x * 0.025, -0.35, 0.35);
+function nearestSystemPlanet(player: { x: number; z: number; jump: number }, planets: Planet[]) {
+  const targets = planets.map((planet, index) => {
+    const [x, y, z] = getSystemPlanetPosition(planet, index);
+    const distance = Math.hypot(player.x - x, player.jump - y, player.z - z);
+    return { planet, index, distance, landingDistance: getSystemPlanetRadius(index) + 8 };
+  });
+  return targets.reduce<(typeof targets)[number] | null>(
+    (nearest, current) => !nearest || current.distance < nearest.distance ? current : nearest,
+    null,
+  );
 }
 
 function CameraLook({ player, look, inShip }: {
@@ -111,29 +115,45 @@ function CameraLook({ player, look, inShip }: {
   inShip: boolean;
 }) {
   useFrame(({ camera }, delta) => {
+    const yaw = look.current.x;
     camera.rotation.order = 'YXZ';
-    camera.rotation.y = THREE.MathUtils.damp(camera.rotation.y, look.current.x, 7, delta);
+    camera.rotation.y = THREE.MathUtils.damp(camera.rotation.y, yaw, 7, delta);
     camera.rotation.x = THREE.MathUtils.damp(camera.rotation.x, -.18 + look.current.y, 7, delta);
-    camera.position.x = THREE.MathUtils.damp(camera.position.x, player.current.x * .22, 3, delta);
-    camera.position.z = THREE.MathUtils.damp(camera.position.z, player.current.z + 11, 3, delta);
-    camera.position.y = THREE.MathUtils.damp(camera.position.y, 4.4 + (inShip ? player.current.jump * 2.4 : 0), 3, delta);
+    camera.position.x = THREE.MathUtils.damp(camera.position.x, inShip ? player.current.x + Math.sin(yaw) * 10 : player.current.x * .22, inShip ? 4.2 : 3, delta);
+    camera.position.z = THREE.MathUtils.damp(camera.position.z, inShip ? player.current.z + Math.cos(yaw) * 12 : player.current.z + 11, inShip ? 4.2 : 3, delta);
+    camera.position.y = THREE.MathUtils.damp(camera.position.y, 4.4 + (inShip ? player.current.jump : 0), inShip ? 4.2 : 3, delta);
+    if (camera instanceof THREE.PerspectiveCamera) {
+      const fov = THREE.MathUtils.damp(camera.fov, inShip ? 58 : 47, 2.8, delta);
+      if (Math.abs(fov - camera.fov) > 0.02) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
+    }
   });
   return null;
 }
 
-function Scene({ player, look, planet, starColor, inShip, mining, onMine, onScan, quality, stormIntensity, elapsedSeconds }: {
+function Scene({ player, look, planet, universe, starColor, inShip, flightPhase, mining, onMine, onScan, quality, stormIntensity, elapsedSeconds, claimedPoiIds, onClaimPoi, sentinelHeat, pulseTick, onApproach }: {
   player: MutableRefObject<{ x: number; z: number; jump: number }>;
   look: MutableRefObject<{ x: number; y: number }>;
   planet: Planet;
+  universe: ReturnType<typeof createUniverse>;
   starColor: string;
   inShip: boolean;
+  flightPhase: FlightPhase;
   mining: boolean;
   onMine: (nodeId: string) => void;
   onScan: (subjectId: string) => void;
+  claimedPoiIds: string[];
+  onClaimPoi: (index: number) => void;
   quality: GraphicsQuality;
   stormIntensity: number;
   elapsedSeconds: number;
+  sentinelHeat: number;
+  pulseTick: number;
+  onApproach: (planetId: string) => void;
 }) {
+  const inSpace = inShip && (flightPhase === 'orbit' || flightPhase === 'warp' || flightPhase === 'landing' || flightPhase === 'settling');
   return <Canvas
     className="scene-root"
     camera={{ position: [0, 4.4, 11], fov: 47 }}
@@ -141,18 +161,15 @@ function Scene({ player, look, planet, starColor, inShip, mining, onMine, onScan
     dpr={quality === 'alta' ? [1, 1.65] : quality === 'media' ? [1, 1.25] : 1}
   >
     <CameraLook player={player} look={look} inShip={inShip} />
-    <PlanetBackdrop color={planet.groundColor} accent={planet.accentColor} />
-    {inShip ? <>
-      <color attach="background" args={[planet.skyColor]} />
-      <fog attach="fog" args={[planet.skyColor, 25, 90]} />
-      <ambientLight intensity={1.05} />
-      <hemisphereLight args={['#b6c6d3', '#6b5557', 1.4]} />
-      <directionalLight position={[-8, 13, 5]} intensity={2.4} color={starColor} castShadow={quality !== 'baixa'} shadow-mapSize={[512, 512]} />
-      <Stars />
-      <mesh position={[0, 0, -16]}><sphereGeometry args={[1.25, 22, 16]} /><meshStandardMaterial color={planet.accentColor} emissive={planet.accentColor} emissiveIntensity={.7} /></mesh>
-      <mesh position={[-15, 4, -42]}><sphereGeometry args={[5, 24, 16]} /><meshStandardMaterial color="#8f8ac4" /></mesh>
-      <mesh position={[21, -2, -55]}><sphereGeometry args={[7, 24, 16]} /><meshStandardMaterial color="#89b8ad" /></mesh>
-      <Ship player={player} inShip={inShip} />
+    {inSpace ? <>
+      <SpaceScene
+        universe={universe}
+        player={player}
+        quality={quality}
+        warpActive={flightPhase === 'warp'}
+        onApproach={onApproach}
+      />
+      <Ship player={player} look={look} inShip={inShip} />
     </> : <>
       <PlanetSurface
         planet={planet}
@@ -163,11 +180,14 @@ function Scene({ player, look, planet, starColor, inShip, mining, onMine, onScan
         player={player}
         look={look}
         mining={mining}
+        claimedPoiIds={claimedPoiIds}
         onMine={onMine}
         onScan={onScan}
+        onClaimPoi={onClaimPoi}
       />
-      <Ship player={player} inShip={inShip} />
+      <Ship player={player} look={look} inShip={inShip} />
     </>}
+    <SentinelDrones heat={sentinelHeat} quality={quality} player={player} pulseTick={pulseTick} />
   </Canvas>;
 }
 
@@ -187,10 +207,15 @@ export default function GamePage() {
   const universe = useMemo(() => createUniverse(game.seed), [game.seed]);
   const gameRef = useRef(game);
   gameRef.current = game;
-  const [player, setPlayer] = useState(() => ({ ...game.position, jump: 0 }));
+  const [player, setPlayer] = useState(() => ({ ...game.position, jump: game.mode === 'ship' ? 26 : 0 }));
   const playerRef = useRef(player);
   playerRef.current = player;
   const lookRef = useRef({ x: 0, y: 0 });
+  const [flightPhase, setFlightPhase] = useState<FlightPhase>(game.mode === 'ship' ? 'orbit' : 'landed');
+  const settleTarget = useRef<FlightPhase>('landed');
+  const queuedRoute = useRef<QueuedRoute | null>(null);
+  const approachNoticeAt = useRef(0);
+  const [pulseTick, setPulseTick] = useState(0);
   const [modal, setModal] = useState<'inventory' | 'discoveries' | 'help' | 'crafting' | 'system' | 'upgrades' | 'sites' | 'mission' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState('');
@@ -216,6 +241,104 @@ export default function GamePage() {
   const specimenList = specimenKind === 'flora' ? planet.flora : planet.fauna;
   const specimenName = specimenList[Math.floor(localScans / 2) % specimenList.length];
   const currentMission = MISSION_STEPS[Math.min(game.missionStep, MISSION_STEPS.length - 1)];
+  const pointDistances = useMemo(() => POINTS_OF_INTEREST.map((_, index) => {
+    const point = getPointOfInterestPosition(planet.id, index);
+    return { index, ...point, distance: Math.hypot(player.x - point.x, player.z - point.z) };
+  }), [planet.id, player.x, player.z]);
+  const nearestPoint = pointDistances.filter((point) => !game.poiClaims.includes(`${planet.id}-poi-${point.index + 1}`)).reduce<(typeof pointDistances)[number] | null>(
+    (nearest, point) => !nearest || point.distance < nearest.distance ? point : nearest,
+    null,
+  );
+  const nearbyPointIndex = nearestPoint && nearestPoint.distance <= 3.5 &&
+    !game.poiClaims.includes(`${planet.id}-poi-${nearestPoint.index + 1}`)
+    ? nearestPoint.index
+    : null;
+  const orbitalTarget = flight ? nearestSystemPlanet(player, universe.planets) : null;
+
+  useEffect(() => {
+    setAudioVolume(game.options.volume);
+  }, [game.options.volume]);
+
+  useEffect(() => {
+    if (game.mode === 'ship') playGameSound('engine');
+    else stopShipEngine();
+  }, [flightPhase, game.mode]);
+
+  useEffect(() => {
+    const unlock = () => unlockGameAudio();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      stopShipEngine();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (flightPhase === 'settling') {
+      const timeout = window.setTimeout(() => setFlightPhase(settleTarget.current), 220);
+      return () => window.clearTimeout(timeout);
+    }
+    if (!['launching', 'landing', 'warp'].includes(flightPhase)) return;
+    const startHeight = playerRef.current.jump;
+    const targetHeight = flightPhase === 'landing' ? 0 : flightPhase === 'launching' ? 32 : 26;
+    const duration = flightPhase === 'warp' ? 2100 : 4200;
+    let startTime = 0;
+    let frameCount = 0;
+    let frame = 0;
+    const animate = (timestamp: number) => {
+      if (!startTime) startTime = timestamp;
+      const progress = Math.min(1, (timestamp - startTime) / duration);
+      const eased = progress * progress * (3 - 2 * progress);
+      const altitude = startHeight + (targetHeight - startHeight) * eased;
+      playerRef.current.jump = altitude;
+      frameCount += 1;
+      if (frameCount % 3 === 0 || progress >= 1) {
+        setPlayer((current) => ({ ...current, jump: altitude }));
+      }
+      if (progress < 1) {
+        frame = window.requestAnimationFrame(animate);
+        return;
+      }
+      if (flightPhase === 'launching') {
+        const route = queuedRoute.current;
+        if (route) {
+          queuedRoute.current = null;
+          const current = gameRef.current;
+          const result = route.kind === 'planet'
+            ? travelToPlanet(current, route.planetId)
+            : jumpToNextSystem(current);
+          const routeSucceeded = route.kind === 'planet'
+            ? result.planetId !== current.planetId
+            : result.seed !== current.seed;
+          if (routeSucceeded) {
+            setGame(result);
+            setPlayer({ ...result.position, jump: 32 });
+            playGameSound('warp');
+            setFlightPhase('warp');
+            return;
+          }
+          setGame(result);
+        }
+        settleTarget.current = 'orbit';
+        setFlightPhase('settling');
+        setGame((current) => ({ ...current, notice: 'Órbita alcançada. Nave pronta para navegar.' }));
+      } else if (flightPhase === 'warp') {
+        setFlightPhase('orbit');
+        setGame((current) => ({ ...current, notice: 'Salto concluído. Rota livre no sistema.' }));
+      } else {
+        const position = { x: 0, z: 0 };
+        playerRef.current = { ...position, jump: 0 };
+        setPlayer({ ...position, jump: 0 });
+        setGame((current) => ({ ...current, mode: 'on-foot', position, notice: 'Pouso concluído. Boa exploração.' }));
+        settleTarget.current = 'landed';
+        setFlightPhase('settling');
+      }
+    };
+    frame = window.requestAnimationFrame(animate);
+    return () => window.cancelAnimationFrame(frame);
+  }, [flightPhase]);
 
   const updateFromEngine = useCallback((result: unknown) => {
     if (result && typeof result === 'object') {
@@ -230,15 +353,25 @@ export default function GamePage() {
     setMinePulse(true);
     window.setTimeout(() => setMinePulse(false), 420);
     const current = gameRef.current;
+    playGameSound('mine');
     if (targetId) {
-      updateFromEngine(mineResource(current, targetId));
+      const result = mineResource(current, targetId);
+      if (result.sentinelHeat > current.sentinelHeat && result.sentinelHeat >= 68 && current.sentinelHeat < 68) {
+        playGameSound('sentinel');
+      }
+      updateFromEngine(result);
       return;
     }
     const index = current.minedNodes.filter((id) => id.startsWith(`${current.planetId}-`)).length + 1;
-    updateFromEngine(mineResource(current, `${current.planetId}-mineral-${index}`));
+    const result = mineResource(current, `${current.planetId}-mineral-${index}`);
+    if (result.sentinelHeat > current.sentinelHeat && result.sentinelHeat >= 68 && current.sentinelHeat < 68) {
+      playGameSound('sentinel');
+    }
+    updateFromEngine(result);
   }, [updateFromEngine]);
   const doScan = useCallback((targetId?: string) => {
     setScanPulse(true); window.setTimeout(() => setScanPulse(false), 900);
+    playGameSound('scan');
     const current = gameRef.current;
     const localScans = current.scannedSubjects.filter((entry) => entry.startsWith(`${current.planetId}-`)).length;
     const kind = localScans % 2 === 0 ? 'flora' : 'fauna';
@@ -248,27 +381,123 @@ export default function GamePage() {
   const doFire = useCallback(() => {
     setMinePulse(true);
     window.setTimeout(() => setMinePulse(false), 180);
-    updateFromEngine(firePulse(gameRef.current));
+    const current = gameRef.current;
+    const result = firePulse(current);
+    if (result.inventory.celula < current.inventory.celula || result.inventory.cristal < current.inventory.cristal) {
+      setPulseTick((tick) => tick + 1);
+      playGameSound('sentinel');
+    }
+    updateFromEngine(result);
   }, [updateFromEngine]);
   const collectPoint = useCallback((index: number) => {
-    updateFromEngine(claimPointOfInterest(gameRef.current, `${gameRef.current.planetId}-poi-${index + 1}`));
+    const current = gameRef.current;
+    if (current.mode !== 'on-foot') {
+      setGame({ ...current, notice: 'Pouse para explorar este local.' });
+      return;
+    }
+    const target = getPointOfInterestPosition(current.planetId, index);
+    if (Math.hypot(playerRef.current.x - target.x, playerRef.current.z - target.z) > 3.5) {
+      setGame({ ...current, notice: 'Aproxime-se do sinal para investigar.' });
+      return;
+    }
+    const result = claimPointOfInterest(current, `${current.planetId}-poi-${index + 1}`);
+    if (result.poiClaims.length > current.poiClaims.length) playGameSound('pickup');
+    updateFromEngine(result);
   }, [updateFromEngine]);
+  const doInteract = useCallback(() => {
+    if (gameRef.current.mode === 'on-foot' && nearbyPointIndex !== null) collectPoint(nearbyPointIndex);
+    else doScan();
+  }, [collectPoint, doScan, nearbyPointIndex]);
   const buyUpgrade = useCallback((upgrade: UpgradeId) => {
     updateFromEngine(upgradeEquipment(gameRef.current, upgrade));
   }, [updateFromEngine]);
+  const beginLanding = useCallback((targetPlanetId: string) => {
+    if (flightPhase !== 'orbit') return;
+    const current = gameRef.current;
+    if (targetPlanetId !== current.planetId) {
+      const result = travelToPlanet(current, targetPlanetId);
+      if (result.planetId === current.planetId) {
+        if (performance.now() - approachNoticeAt.current > 5000) {
+          approachNoticeAt.current = performance.now();
+          setGame(result);
+        }
+        return;
+      }
+      setGame(result);
+    }
+    playGameSound('jetpack');
+    setFlightPhase('landing');
+  }, [flightPhase]);
   const toggleFlight = useCallback(() => {
     const current = gameRef.current;
-    if (current.mode === 'on-foot' && current.shipFuel <= 0) {
+    if (current.mode === 'ship') {
+      if (flightPhase !== 'orbit') return;
+      const target = nearestSystemPlanet(playerRef.current, universe.planets);
+      if (target && target.distance <= target.landingDistance) {
+        beginLanding(target.planet.id);
+      } else {
+        setGame({ ...current, notice: 'Aproxime-se de um planeta para iniciar o pouso.' });
+      }
+      return;
+    }
+    if (current.shipFuel <= 0) {
       setGame({ ...current, notice: 'Sem combustível para decolar. Fabrique combustível na mochila.' });
       return;
     }
-    if (current.mode === 'ship') {
-      const position = { x: clamp(current.position.x, -10, 10), z: clamp(current.position.z, -10, 4) };
-      setPlayer({ ...position, jump: 0 });
-      setGame({ ...current, mode: 'on-foot', position, notice: 'Pouso concluído. Boa exploração.' });
+    setPlayer((value) => ({ ...value, jump: 0 }));
+    setGame({ ...current, mode: 'ship', notice: 'Decolagem iniciada. A nave está subindo para a órbita.' });
+    playGameSound('engine');
+    setFlightPhase('launching');
+  }, [beginLanding, flightPhase, universe.planets]);
+  const travelToSystemPlanet = useCallback((targetPlanetId: string) => {
+    const current = gameRef.current;
+    if (current.mode === 'on-foot') {
+      const planned = travelToPlanet(current, targetPlanetId);
+      if (planned.planetId === current.planetId) {
+        setGame(planned);
+        return;
+      }
+      queuedRoute.current = { kind: 'planet', planetId: targetPlanetId };
+      setPlayer((value) => ({ ...value, jump: 0 }));
+      setGame({ ...current, mode: 'ship', notice: 'Decolagem iniciada. O salto será traçado em órbita.' });
+      playGameSound('engine');
+      setFlightPhase('launching');
       return;
     }
-    setGame({ ...current, mode: 'ship', notice: 'Nave em voo. Selecione um planeta para viajar.' });
+    const result = travelToPlanet(current, targetPlanetId);
+    if (result.planetId !== current.planetId && result.mode === 'ship') {
+      setGame(result);
+      setPlayer({ ...result.position, jump: playerRef.current.jump });
+      playGameSound('warp');
+      setFlightPhase('warp');
+    } else {
+      setGame(result);
+    }
+  }, []);
+  const jumpSystem = useCallback(() => {
+    const current = gameRef.current;
+    if (current.mode === 'on-foot') {
+      const planned = jumpToNextSystem(current);
+      if (planned.seed === current.seed) {
+        setGame(planned);
+        return;
+      }
+      queuedRoute.current = { kind: 'system' };
+      setPlayer((value) => ({ ...value, jump: 0 }));
+      setGame({ ...current, mode: 'ship', notice: 'Decolagem iniciada. O salto estelar será calculado em órbita.' });
+      playGameSound('engine');
+      setFlightPhase('launching');
+      return;
+    }
+    const result = jumpToNextSystem(current);
+    if (result.seed !== current.seed && result.mode === 'ship') {
+      setGame(result);
+      setPlayer({ ...result.position, jump: playerRef.current.jump });
+      playGameSound('warp');
+      setFlightPhase('warp');
+    } else {
+      setGame(result);
+    }
   }, []);
   const toggleModal = useCallback((next: 'inventory' | 'discoveries' | 'help' | 'crafting' | 'system' | 'upgrades' | 'sites' | 'mission' | null) => {
     setModal(current => current === next ? null : next);
@@ -310,31 +539,40 @@ export default function GamePage() {
         return;
       }
       if ([' ', 'tab', 'arrowup', 'arrowdown'].includes(key)) event.preventDefault();
-      const movementKey = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key);
+      const wasHeld = held.has(key);
+      const shipVertical = gameRef.current.mode === 'ship' && [' ', 'c', 'control'].includes(key);
+      const movementKey = ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key) || shipVertical;
       if (held.has(key) && !movementKey) return;
       if (!held.has(key)) held.add(key);
       if (key === 'tab') toggleModal('inventory');
       if (key === 'f') toggleFlight();
-      if (key === 'e') doScan();
+      if (key === 'e') doInteract();
       if (key === 'h' || key === '?') toggleModal('help');
       if (key === 'q') doFire();
       if (key === 'u') toggleModal('upgrades');
       if (key === 'r') toggleModal('sites');
+      if (key === 'm') toggleModal('system');
       if (key === 'o') setSettingsOpen(true);
       if (key === 'escape') setModal(null);
-       if (key === ' ') {
-         const canBoost = gameRef.current.mode === 'ship' || gameRef.current.jetpack > 0;
-         setPlayer(value => ({ ...value, jump: canBoost ? 1 : 0 }));
-         setGame(current => current.mode === 'ship'
-           ? { ...current, shipFuel: Math.max(0, current.shipFuel - .4) }
-           : current.jetpack > 0
-             ? { ...current, jetpack: Math.max(0, current.jetpack - 8) }
-             : { ...current, notice: 'Jetpack sem carga. Aguarde a recarga.' });
-       }
-       if (key === 'c' || key === 'control') setPlayer(value => ({ ...value, jump: -1 }));
-        const sprinting = key === 'shift' && gameRef.current.stamina > 0;
-        const movement = sprinting ? .14 : .08;
-        if (sprinting) setGame(current => ({ ...current, stamina: Math.max(0, current.stamina - .7) }));
+      if (key === ' ') {
+        if (gameRef.current.mode === 'ship') {
+          setPlayer(value => ({ ...value, jump: Math.min(54, value.jump + 0.42) }));
+        } else {
+          const canBoost = gameRef.current.jetpack > 0;
+          setPlayer(value => ({ ...value, jump: canBoost ? 1 : 0 }));
+          setGame(current => current.jetpack > 0
+            ? { ...current, jetpack: Math.max(0, current.jetpack - 8) }
+            : { ...current, notice: 'Jetpack sem carga. Aguarde a recarga.' });
+          if (canBoost && !wasHeld) playGameSound('jetpack');
+        }
+      }
+      if (key === 'c' || key === 'control') {
+        setPlayer(value => ({ ...value, jump: gameRef.current.mode === 'ship' ? Math.max(-44, value.jump - 0.42) : -1 }));
+      }
+      const shipMode = gameRef.current.mode === 'ship';
+      const sprinting = key === 'shift' && (shipMode || gameRef.current.stamina > 0);
+      const movement = shipMode ? (sprinting ? .48 : .17) : (sprinting ? .14 : .08);
+      if (sprinting && !shipMode) setGame(current => ({ ...current, stamina: Math.max(0, current.stamina - .7) }));
        if (key === 'w' || key === 'arrowup' || key === 'shift') movePlayer(0, -movement);
        if (key === 's' || key === 'arrowdown') movePlayer(0, movement);
        if (key === 'a' || key === 'arrowleft') movePlayer(-movement, 0);
@@ -342,8 +580,8 @@ export default function GamePage() {
     };
     const onUp = (event: KeyboardEvent) => {
       held.delete(event.key.toLowerCase());
-      if (event.key === ' ') setPlayer(value => ({ ...value, jump: 0 }));
-       if (event.key.toLowerCase() === 'c' || event.key === 'Control') setPlayer(value => ({ ...value, jump: 0 }));
+      if (gameRef.current.mode === 'on-foot' && event.key === ' ') setPlayer(value => ({ ...value, jump: 0 }));
+      if (gameRef.current.mode === 'on-foot' && ['c', 'control'].includes(event.key.toLowerCase())) setPlayer(value => ({ ...value, jump: 0 }));
     };
     const onMouse = (event: MouseEvent) => {
       if (!document.pointerLockElement) return;
@@ -356,7 +594,7 @@ export default function GamePage() {
     window.addEventListener('keyup', onUp);
     window.addEventListener('mousemove', onMouse);
     return () => { window.removeEventListener('keydown', onDown); window.removeEventListener('keyup', onUp); window.removeEventListener('mousemove', onMouse); };
-  }, [doFire, doScan, modal, settingsOpen, toggleFlight, toggleModal]);
+  }, [doFire, doInteract, modal, settingsOpen, toggleFlight, toggleModal]);
 
   const movePlayer = (dx: number, dz: number) => {
     const yaw = lookRef.current.x;
@@ -369,6 +607,7 @@ export default function GamePage() {
     };
     setPlayer(value => ({ ...value, ...next }));
     setGame(current => ({ ...current, position: next }));
+    if (gameRef.current.mode === 'on-foot') playGameSound('step');
   };
   const doCraft = (recipe: RecipeId) => {
     updateFromEngine(craftItem(gameRef.current, recipe));
@@ -380,8 +619,28 @@ export default function GamePage() {
 
   return <main className="game-shell" data-testid="game-root">
        <div className="scene-root" onDoubleClick={openScene}>
-    <Suspense fallback={null}><Scene player={playerRef} look={lookRef} planet={planet} starColor={universe.starColor} inShip={flight} mining={minePulse} onMine={doMine} onScan={doScan} quality={game.options.quality} stormIntensity={stormIntensity} elapsedSeconds={game.elapsedSeconds} /></Suspense>
+    <Suspense fallback={null}><Scene
+      player={playerRef}
+      look={lookRef}
+      planet={planet}
+      universe={universe}
+      starColor={universe.starColor}
+      inShip={flight}
+      flightPhase={flightPhase}
+      mining={minePulse}
+      onMine={doMine}
+      onScan={doScan}
+      onClaimPoi={collectPoint}
+      claimedPoiIds={game.poiClaims}
+      quality={game.options.quality}
+      stormIntensity={stormIntensity}
+      elapsedSeconds={game.elapsedSeconds}
+      sentinelHeat={game.sentinelHeat}
+      pulseTick={pulseTick}
+      onApproach={beginLanding}
+    /></Suspense>
     </div>
+    {flightPhase !== 'landed' && flightPhase !== 'orbit' && <div className={`flight-transition ${flightPhase === 'settling' ? flight ? 'launching' : 'landing' : flightPhase}`} aria-hidden="true"><i /><b /></div>}
     <div className="hud-layer">
       <header className="topbar">
         <div className="brand">
@@ -418,9 +677,14 @@ export default function GamePage() {
         </span>
         <ChevronRight size={14} />
       </button>
-      {stormAlert && <div className="weather-alert glass" role="status" data-testid="storm-warning">
+      {stormAlert && !flight && <div className="weather-alert glass" role="status" data-testid="storm-warning">
         <AlertTriangle size={14} />
         <span><strong>TEMPESTADE {climate.toUpperCase()}</strong><small>Perigo ambiental aumentado · {Math.round(stormIntensity * 100)}%</small></span>
+      </div>}
+      {flight && <div className="flight-telemetry glass" data-testid="flight-telemetry">
+        <span className="flight-telemetry-title"><span className="pulse-dot" />{flightPhase === 'launching' ? 'SAÍDA ATMOSFÉRICA' : flightPhase === 'warp' ? 'SALTO HIPERESPACIAL' : flightPhase === 'landing' ? 'ENTRADA ATMOSFÉRICA' : flightPhase === 'settling' ? 'TRANSIÇÃO DE VOO' : 'ÓRBITA LIVRE'}</span>
+        <strong>{Math.round(player.jump)} <small>KM</small></strong>
+        {flightPhase === 'orbit' && orbitalTarget && <span className="flight-target">ALVO · {orbitalTarget.planet.name} · {Math.round(orbitalTarget.distance)} km</span>}
       </div>}
 
       <div className="left-stack glass status-card">
@@ -448,7 +712,12 @@ export default function GamePage() {
           <span className="discovery-copy"><span className="eyebrow">CATÁLOGO DE CAMPO</span><strong>{worldDiscoveries.length} descobertas <small>neste mundo</small></strong></span>
           <ChevronRight size={16} />
         </button>
-          <div className="nearby-note glass"><div className="note-icon"><ScanLine size={14} /></div><div><span className="eyebrow">SINAL PRÓXIMO</span><strong>{specimenName}</strong><small>{specimenKind === 'flora' ? 'Flora' : 'Fauna'} · {planet.biome}</small></div><span className="note-radar" /></div>
+          <div className="nearby-note glass"><div className="note-icon">{flight ? <Target size={14} /> : <ScanLine size={14} />}</div><div>
+            <span className="eyebrow">{flight ? 'ALVO ORBITAL' : 'SINAL PRÓXIMO'}</span>
+            <strong>{flight ? orbitalTarget?.planet.name ?? 'Buscando planeta' : specimenName}</strong>
+            <small>{flight && orbitalTarget ? `${Math.round(orbitalTarget.distance)} km · aproxime-se para pousar` : `${specimenKind === 'flora' ? 'Flora' : 'Fauna'} · ${planet.biome}`}</small>
+            {!flight && nearestPoint && <small className="poi-target-line"><MapPin size={10} /> {POINTS_OF_INTEREST[nearestPoint.index].name} · {nearestPoint.distance.toFixed(0)} m</small>}
+          </div><span className="note-radar" /></div>
       </div>
 
       <div className={`center-reticle ${scanPulse ? 'scanning' : ''}`}><span /><i /><b /><em /></div>
@@ -483,21 +752,21 @@ export default function GamePage() {
 
         <div className="interaction-hints">
           <button className="hint-chip" onClick={() => doMine()} data-testid="mine-action"><Key><MousePointer2 size={12} /></Key><span>MINERAR</span></button>
-          <button className="hint-chip" onClick={() => doScan()} data-testid="scan-action"><Key>E</Key><span>ESCANEAR</span></button>
+          <button className="hint-chip" onClick={doInteract} data-testid="scan-action"><Key>E</Key><span>{nearbyPointIndex !== null ? 'INVESTIGAR' : 'ESCANEAR'}</span></button>
           <button className="hint-chip pulse-action" onClick={doFire} data-testid="fire-pulse"><Key>Q</Key><span>PULSO</span></button>
           <button className="hint-chip" onClick={() => toggleModal('sites')} data-testid="poi-open"><Key>R</Key><span>LOCAIS</span></button>
-          <button className="hint-chip" onClick={toggleFlight} data-testid="board-action"><Key>F</Key><span>{flight ? 'DESEMBARCAR' : 'EMBARCAR'}</span></button>
+          <button className="hint-chip" onClick={toggleFlight} data-testid="board-action"><Key>F</Key><span>{!flight ? 'EMBARCAR' : flightPhase === 'orbit' ? 'POUSAR' : flightPhase === 'launching' ? 'DECOLANDO' : flightPhase === 'landing' ? 'POUSANDO' : flightPhase === 'settling' ? 'TRANSIÇÃO' : 'SALTANDO'}</span></button>
         </div>
 
         <button className={`ship-status glass ${flight ? 'ship-active' : ''}`} onClick={toggleFlight} data-testid="ship-toggle">
-          <span className="ship-glyph"><ArrowDownToLine size={16} /></span><span><span className="eyebrow">NAVE ÍCARO</span><strong>{flight ? 'Em órbita baixa' : 'Pousada · 38 m'}</strong></span><span className="ship-light" />
+          <span className="ship-glyph"><ArrowDownToLine size={16} /></span><span><span className="eyebrow">NAVE ÍCARO</span><strong>{flight ? flightPhase === 'launching' ? 'Subindo à órbita' : flightPhase === 'landing' ? 'Descendo ao planeta' : flightPhase === 'warp' ? 'Em salto estelar' : flightPhase === 'settling' ? 'Conectando à rota' : 'Voo livre' : 'Pousada · 38 m'}</strong></span><span className="ship-light" />
         </button>
       </div>
       <div className="controls-rail">
-        <span><Key>W</Key><Key>A</Key><Key>S</Key><Key>D</Key> MOVER</span><span><Key>ESPAÇO</Key> JETPACK</span><span><Key>SHIFT</Key> IMPULSO</span>
+        <span><Key>W</Key><Key>A</Key><Key>S</Key><Key>D</Key> MOVER</span><span><Key>ESPAÇO</Key> {flight ? 'SUBIR' : 'JETPACK'}</span><span>{flight && <><Key>C</Key> DESCER · </>}<Key>SHIFT</Key> IMPULSO</span>
         <button onClick={() => toggleModal('help')} data-testid="controls-open"><Key>?</Key> CONTROLES</button>
       </div>
-       <div className="crosshair-hint"><span className="pulse-dot" />CLIQUE EM PLANTAS OU CRISTAIS <span>·</span> E PARA ESCANEAR</div>
+       <div className="crosshair-hint"><span className="pulse-dot" />{flight ? 'APROXIME-SE DE UM PLANETA PARA POUSAR' : nearbyPointIndex !== null ? `E · INVESTIGAR ${POINTS_OF_INTEREST[nearbyPointIndex].name}` : 'CLIQUE EM PLANTAS OU CRISTAIS · E PARA ESCANEAR'}</div>
       {toast && <div className="toast-message panel-enter"><Sparkles size={15} />{toast}</div>}
 
       {modal && <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setModal(null); }}>
@@ -549,7 +818,7 @@ export default function GamePage() {
                   className={`planet-card ${current ? 'planet-current' : ''}`}
                   key={destination.id}
                   onClick={() => {
-                    updateFromEngine(travelToPlanet(gameRef.current, destination.id));
+                     travelToSystemPlanet(destination.id);
                     setModal(null);
                   }}
                   data-testid={`travel-planet-${index + 1}`}
@@ -563,7 +832,7 @@ export default function GamePage() {
             </div>
             <div className="system-footer">
               <span className="eyebrow">SISTEMA {universe.systemName}</span>
-              <button className="gold-button" onClick={() => { updateFromEngine(jumpToNextSystem(gameRef.current)); setModal(null); }} data-testid="new-system-jump"><Globe2 size={14} /> SALTO PARA NOVO SISTEMA · 20%</button>
+              <button className="gold-button" onClick={() => { jumpSystem(); setModal(null); }} data-testid="new-system-jump"><Globe2 size={14} /> SALTO PARA NOVO SISTEMA · 20%</button>
             </div>
           </>}
           {modal === 'mission' && <>
@@ -609,11 +878,13 @@ export default function GamePage() {
               {POINTS_OF_INTEREST.map((point, index) => {
                 const poiId = `${planet.id}-poi-${index + 1}`;
                 const claimed = game.poiClaims.includes(poiId);
+                 const distance = pointDistances[index]?.distance ?? Infinity;
+                 const inRange = distance <= 3.5;
                 return <div className={`poi-row ${claimed ? 'is-claimed' : ''}`} key={poiId}>
                   <span className="poi-symbol">{point.icon}</span>
-                  <span className="poi-copy"><span className="eyebrow">{point.type}</span><strong>{point.name}</strong><small>{claimed ? 'Local catalogado nesta expedição.' : 'Sinal detectado neste planeta.'}</small></span>
-                  <button className="craft-button" onClick={() => collectPoint(index)} disabled={claimed || flight} data-testid={`claim-poi-${index + 1}`}>
-                    {claimed ? 'EXPLORADO' : flight ? 'POUSE' : 'INVESTIGAR'}
+                   <span className="poi-copy"><span className="eyebrow">{point.type}</span><strong>{point.name}</strong><small>{claimed ? 'Local catalogado nesta expedição.' : inRange ? 'Ao alcance · saque disponível.' : `Sinal detectado · ${distance.toFixed(0)} m.`}</small></span>
+                   <button className="craft-button" onClick={() => collectPoint(index)} disabled={claimed || flight || !inRange} data-testid={`claim-poi-${index + 1}`}>
+                     {claimed ? 'EXPLORADO' : flight ? 'POUSE' : inRange ? 'INVESTIGAR' : 'APROXIME-SE'}
                   </button>
                 </div>;
               })}
@@ -622,9 +893,9 @@ export default function GamePage() {
           {modal === 'help' && <>
             <div className="modal-kicker"><span className="eyebrow">GUIA DE CAMPO · PROTOCOLO 01</span><span className="tiny-status">NO SEU RITMO</span></div>
             <h2>Aprenda a <i>pertencer.</i></h2><p className="help-intro">Este lugar não tem mapa. Ainda. Olhe em volta, siga sinais e deixe seu nome no que encontrar.</p>
-            <div className="help-grid">
-              <div className="help-group"><span className="eyebrow">MOVIMENTAÇÃO</span><div><Key>W</Key><Key>A</Key><Key>S</Key><Key>D</Key><span>Andar ou pilotar</span></div><div><Key>ESPAÇO</Key><span>Jetpack / impulso vertical da nave</span></div><div><Key>C</Key><span>Descer em voo</span></div><div><Key>SHIFT</Key><span>Impulso da nave / sprint</span></div><div><Key>MOUSE</Key><span>Olhar ao redor · clique duplo</span></div></div>
-              <div className="help-group"><span className="eyebrow">CAMPO & DESCOBERTA</span><div><Key>CLIQUE</Key><span>Minerar plantas e cristais visíveis</span></div><div><Key>E</Key><span>Escanear a próxima forma de vida</span></div><div><Key>Q</Key><span>Disparar pulso defensivo</span></div><div><Key>R</Key><span>Explorar pontos de interesse</span></div><div><Key>U</Key><span>Abrir aprimoramentos</span></div><div><Key>O</Key><span>Qualidade gráfica e sensibilidade</span></div><div><Key>F</Key><span>Embarcar / desembarcar</span></div><div><Key>TAB</Key><span>Abrir mochila e montagem</span></div></div>
+             <div className="help-grid">
+               <div className="help-group"><span className="eyebrow">MOVIMENTAÇÃO & VOO</span><div><Key>W</Key><Key>A</Key><Key>S</Key><Key>D</Key><span>Andar / pilotar em 3D</span></div><div><Key>ESPAÇO</Key><span>Jetpack a pé / subir com a nave</span></div><div><Key>C</Key><span>Descer com a nave ou jetpack</span></div><div><Key>SHIFT</Key><span>Impulso da nave / corrida a pé</span></div><div><Key>F</Key><span>Embarcar, decolar ou pousar perto de planeta</span></div><div><Key>MOUSE</Key><span>Olhar ao redor · clique duplo para capturar</span></div></div>
+               <div className="help-group"><span className="eyebrow">CAMPO & SISTEMAS</span><div><Key>CLIQUE</Key><span>Minerar plantas e cristais visíveis</span></div><div><Key>E</Key><span>Investigar sinal próximo / escanear</span></div><div><Key>Q</Key><span>Disparar pulso defensivo contra sentinelas</span></div><div><Key>R</Key><span>Ver locais de interesse</span></div><div><Key>U</Key><span>Abrir aprimoramentos</span></div><div><Key>O</Key><span>Qualidade, sensibilidade e volume</span></div><div><Key>M</Key><span>Abrir mapa do sistema</span></div><div><Key>TAB</Key><span>Abrir mochila e montagem</span></div></div>
             </div>
             <div className="help-tip"><Zap size={16} /><span><strong>Um conselho da expedição anterior</strong> Escaneie formas de vida antes de se aproximar. Algumas respondem à luz; outras, nem tanto.</span></div>
             <button className="gold-button start-button" onClick={() => setModal(null)} data-testid="help-start">ENTENDI · VOLTAR À SUPERFÍCIE <ChevronRight size={14} /></button>
@@ -634,8 +905,10 @@ export default function GamePage() {
       {settingsOpen && <QualitySettingsPanel
         quality={game.options.quality}
         sensitivity={game.options.sensitivity}
+        volume={game.options.volume}
         onQualityChange={(quality) => setGame(current => ({ ...current, options: { ...current.options, quality } }))}
         onSensitivityChange={(sensitivity) => setGame(current => ({ ...current, options: { ...current.options, sensitivity } }))}
+        onVolumeChange={(volume) => setGame(current => ({ ...current, options: { ...current.options, volume } }))}
         onClose={() => setSettingsOpen(false)}
       />}
     </div>

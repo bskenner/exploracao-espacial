@@ -66,7 +66,7 @@ export type GameState = {
   missionStep: number;
   poiClaims: string[];
   upgrades: { suit: number; tool: number; ship: number };
-  options: { quality: GraphicsQuality; sensitivity: number };
+  options: { quality: GraphicsQuality; sensitivity: number; volume: number };
   notice: string;
 };
 
@@ -233,7 +233,7 @@ export function createInitialState(seed = 'NOVA-7'): GameState {
     missionStep: 0,
     poiClaims: [],
     upgrades: { suit: 0, tool: 0, ship: 0 },
-    options: { quality: 'media', sensitivity: 1 },
+    options: { quality: 'media', sensitivity: 1, volume: 0.55 },
     notice: 'Sistema descoberto. Inicie sua exploração.',
   };
 }
@@ -248,6 +248,7 @@ export function loadGame(): GameState | null {
     const parsed = JSON.parse(raw) as Partial<GameState>;
     if (!parsed.seed || !parsed.inventory || !parsed.planetId) return null;
     const defaults = createInitialState(parsed.seed);
+    const parsedVolume = parsed.options?.volume;
     return {
       ...defaults,
       ...parsed,
@@ -271,6 +272,7 @@ export function loadGame(): GameState | null {
           ? parsed.options?.quality as GraphicsQuality
           : defaults.options.quality,
         sensitivity: Math.min(2, Math.max(.5, Number(parsed.options?.sensitivity) || defaults.options.sensitivity)),
+        volume: Math.min(1, Math.max(0, Number.isFinite(parsedVolume) ? parsedVolume as number : defaults.options.volume)),
       },
     };
   } catch {
